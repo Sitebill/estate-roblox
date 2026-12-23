@@ -87,10 +87,11 @@ local function renderTabs()
 	local items = {
 		{ "requests", "Заявки " .. #state.requests },
 		{ "meetings", "Показы " .. #state.meetings },
+		{ "flats", ("Квартиры %d/%d"):format(#state.flats, state.totalFlats or 0) },
 		{ "shop", "Магазин" },
 	}
 	for i, item in items do
-		button(tabs, { Name = item[1], Text = item[2], Size = UDim2.new(0.32, 0, 1, 0), LayoutOrder = i, TextSize = 16,
+		button(tabs, { Name = item[1], Text = item[2], Size = UDim2.new(0.25, -5, 1, 0), LayoutOrder = i, TextSize = 14,
 			BackgroundColor3 = tab == item[1] and BLUE or GREY }, function()
 			tab, picking, pickedFlat = item[1], nil, nil
 			render()
@@ -131,12 +132,17 @@ function render()
 			end
 		end
 	elseif tab == "requests" then
-		if #state.requests == 0 then row("Ждите звонка 📞", DARK) end
+		if #state.requests == 0 then row(#state.flats > 0 and "Ждите звонка 📞" or "Сначала заключите договор с собственником 📋", DARK) end
 		for _, r in state.requests do
 			row(("%s: до %d • комнат %d%s"):format(r.name, r.budget, r.rooms, r.pet and " • 🐱" or ""), BLUE, function()
 				picking, pickedFlat = r.id, nil
 				render()
 			end, "Request")
+		end
+	elseif tab == "flats" then
+		if #state.flats == 0 then row("Бегите к домам с меткой 📋", DARK) end
+		for _, f in state.flats do
+			row(("%s — %d • комнат %d • %s"):format(f.name, f.price, f.rooms, petIcon(f.pets)), BLUE, nil, f.id)
 		end
 	elseif tab == "meetings" then
 		if #state.meetings == 0 then row("Показов нет", DARK) end
@@ -188,15 +194,23 @@ local function updateWorld()
 	for _, door in map:GetChildren() do
 		local prompt = door:FindFirstChildOfClass("ProximityPrompt")
 		if prompt then
+			local signed = false
+			for _, f in state.flats do
+				if f.id == prompt:GetAttribute("Flat") then signed = true end
+			end
 			local meeting
 			for _, m in state.meetings do
 				if m.flat == prompt:GetAttribute("Flat") then meeting = m end
 			end
-			prompt.Enabled = meeting ~= nil
-			if meeting then
+			prompt.Enabled = gotState and (not signed or meeting ~= nil)
+			prompt.HoldDuration = signed and 1 or 2
+			if not signed then
+				prompt.ActionText = "Заключить договор"
+			elseif meeting then
 				prompt.ActionText = meeting.problem and ("Починить: " .. meeting.problem) or "Показать квартиру"
 			end
-			door.Marker.Enabled = meeting ~= nil
+			door.Marker.Enabled = gotState and (not signed or meeting ~= nil)
+			if not signed then door.Marker.Label.Text = "📋 Ищу агента" end
 			if meeting then
 				local left = math.floor(meeting.at - workspace:GetServerTimeNow())
 				door.Marker.Label.Text = left >= 0 and ("📍 %s • %d с"):format(meeting.name, left) or ("❗ %s ждёт"):format(meeting.name)
@@ -207,12 +221,25 @@ local function updateWorld()
 		end
 	end
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	-- пока договоров нет, луч ведёт к ближайшему собственнику
+	local toOwner = false
+	if gotState and root and #state.flats == 0 then
+		local best = math.huge
+		for _, door in map:GetChildren() do
+			local gap = door:FindFirstChildOfClass("ProximityPrompt") and (door.Position - root.Position).Magnitude
+			if gap and gap < best then
+				best, toOwner = gap, true
+				beamEnd.WorldPosition = door.Position
+			end
+		end
+	end
 	beam.Attachment0 = root and root:FindFirstChild("RootAttachment")
-	beam.Enabled = nearest ~= nil and beam.Attachment0 ~= nil
+	beam.Enabled = (nearest ~= nil or toOwner) and beam.Attachment0 ~= nil
 end
 
 local function updateHud()
-	hud.Text = ("💰 %d    ⭐ %s    🤝 %d"):format(state.money, tostring(state.rating), state.deals)
+	hud.Text = gotState and #state.flats == 0 and "📋 Договоритесь с собственником"
+		or ("💰 %d    ⭐ %s    🤝 %d"):format(state.money, tostring(state.rating), state.deals)
 	openButton.Text = #state.requests > 0 and ("💻 " .. #state.requests) or "💻"
 	call.Visible = state.call ~= nil
 	if state.call then

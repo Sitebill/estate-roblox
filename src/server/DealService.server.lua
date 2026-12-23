@@ -29,9 +29,11 @@ end
 local function push(player)
 	local s = states[player]
 	if not s then return end
-	local flatList = {}
+	local flatList = {} -- только квартиры, по которым есть договор
 	for _, f in Content.Flats do
-		table.insert(flatList, { id = f.id, name = f.name, price = f.price, rooms = f.rooms, pets = f.pets })
+		if s.signed[f.id] then
+			table.insert(flatList, { id = f.id, name = f.name, price = f.price, rooms = f.rooms, pets = f.pets })
+		end
 	end
 	local shop = {}
 	for _, item in Content.Shop do
@@ -45,13 +47,17 @@ local function push(player)
 	remote:FireClient(player, "state", {
 		money = s.money, deals = s.deals, rating = s.rating,
 		call = s.call and { name = s.call.name, ends = s.call.ends },
-		requests = s.requests, meetings = meetings, flats = flatList, shop = shop, slots = T.slots,
+		requests = s.requests, meetings = meetings, flats = flatList, totalFlats = #Content.Flats, shop = shop, slots = T.slots,
 	})
 end
 
-local function makeRequest()
-	-- заявка строится от случайной квартиры, чтобы подходящая всегда существовала
-	local f = Content.Flats[rng:NextInteger(1, #Content.Flats)]
+local function makeRequest(s)
+	-- заявка строится от случайной квартиры из договоров, чтобы подходящая всегда существовала
+	local mine = {}
+	for _, flat in Content.Flats do
+		if s.signed[flat.id] then table.insert(mine, flat) end
+	end
+	local f = mine[rng:NextInteger(1, #mine)]
 	return {
 		id = newId(),
 		name = Content.Names[rng:NextInteger(1, #Content.Names)],
@@ -129,6 +135,13 @@ local function onPrompt(prompt, player)
 	local s = states[player]
 	local flatId = prompt:GetAttribute("Flat")
 	if not s or not flatId then return end
+	if not s.signed[flatId] then
+		if not next(s.signed) then s.nextCall = now() + T.firstCall end
+		s.signed[flatId] = true
+		toast(player, "🤝 Договор заключён: " .. flats[flatId].name, true)
+		push(player)
+		return
+	end
 	for _, m in s.meetings do
 		if m.flat.id == flatId then
 			if m.problem then
@@ -163,7 +176,7 @@ function actions.answer(player, s, accept)
 			toast(player, "Сначала разберите заявки", false)
 			return
 		end
-		local request = makeRequest()
+		local request = makeRequest(s)
 		request.name, request.expires = s.call.name, now() + T.requestLives
 		table.insert(s.requests, request)
 		toast(player, "📝 Новая заявка в компьютере", true)
@@ -173,7 +186,7 @@ end
 
 function actions.book(player, s, requestId, flatId, delay)
 	local flat = type(flatId) == "string" and flats[flatId]
-	if not flat or not table.find(T.slots, delay) then return end
+	if not flat or not s.signed[flatId] or not table.find(T.slots, delay) then return end
 	local index
 	for i, r in s.requests do
 		if r.id == requestId then index = i end
@@ -224,7 +237,7 @@ local function tick(player, s)
 		s.call, changed = nil, true
 		toast(player, "📵 Пропущенный звонок", false)
 	end
-	if not s.call and t >= s.nextCall then
+	if not s.call and next(s.signed) and t >= s.nextCall then
 		if #s.requests < Content.MaxRequests then
 			s.call = { name = Content.Names[rng:NextInteger(1, #Content.Names)], ends = t + T.callRings }
 			changed = true
@@ -264,7 +277,7 @@ local function add(player)
 	if states[player] then return end
 	states[player] = {
 		money = 0, deals = 0, rating = 5, ratingSum = 0, ratingCount = 0,
-		requests = {}, meetings = {}, owned = {}, nextCall = now() + T.firstCall,
+		requests = {}, meetings = {}, owned = {}, signed = {}, nextCall = 0,
 	}
 	player.CharacterAdded:Connect(function(character)
 		character:WaitForChild("Humanoid")
@@ -286,3 +299,4 @@ end)
 
 -- последней и отдельным потоком: функция ждёт между прохожими, а игроки должны подключаться сразу
 task.spawn(World.startPassersby, 8)
+for _, flat in Content.Flats do task.spawn(World.placeOwner, flat) end

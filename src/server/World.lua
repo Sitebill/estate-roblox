@@ -195,6 +195,16 @@ function World.arrive(info, onArrived)
 	return actor
 end
 
+-- Собственник стоит у своей двери (слева; клиенты подходят справа)
+function World.placeOwner(flat)
+	local side = flat.door.Z < 0 and -1 or 1
+	local npc = createNpc(Color3.fromRGB(245, 245, 245), flat.door + Vector3.new(-4, 0, -side), 0)
+	if not npc then return end
+	npc.Name = "Owner_" .. flat.id
+	npc:PivotTo(CFrame.lookAt(npc:GetPivot().Position, npc:GetPivot().Position + Vector3.new(0, 0, -side)))
+	npc.HumanoidRootPart.Anchored = true
+end
+
 function World.startPassersby(count)
 	for _ = 1, count do
 		task.spawn(function()
