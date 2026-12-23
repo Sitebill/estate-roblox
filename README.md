@@ -24,3 +24,25 @@ python -I tools/sync.py <studio_id>
 
 Скрипт переносит исходники в место и строит карту. Список studio_id даёт инструмент `list_roblox_studios`.
 `tools/rbxmcp.py` рассчитан на Windows (запускает `%LOCALAPPDATA%\Roblox\mcp.bat`).
+
+### Без MCP
+
+Создайте в Studio вручную и вставьте содержимое файлов:
+
+| Файл | Куда | Тип |
+|---|---|---|
+| `src/server/Content.lua` | ServerScriptService → папка `Estate` → `Content` | ModuleScript |
+| `src/server/Progress.lua` | там же, `Progress` | ModuleScript |
+| `src/server/World.lua` | там же, `World` | ModuleScript |
+| `src/server/DealService.server.lua` | там же, `DealService` | Script |
+| `src/client/Game.client.lua` | StarterPlayer → StarterPlayerScripts → `EstateClient` | LocalScript |
+
+Затем выполните `tools/build_map.lua` в Command Bar: он построит улицу.
+
+## Где что
+
+- `docs/DESIGN.md` — правила игры, экономика, что не проверено.
+- `src/server/Content.lua` — все числа баланса.
+- `tools/simulate.py` — прогон экономики.
+
+История коммитов восстановлена по записи сессии разработки, поэтому время коммитов — это время выкладки.
