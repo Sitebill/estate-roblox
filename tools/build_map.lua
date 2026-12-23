@@ -73,6 +73,22 @@ mfcPrompt.RequiresLineOfSight, mfcPrompt.MaxActivationDistance, mfcPrompt.Enable
 mfcPrompt:SetAttribute("Mfc", true)
 mfcPrompt.Parent = mfcDoor
 
+-- телефонные будки для обзвона базы
+for i, pos in Content.Booths do
+	local side = pos.Z < 0 and 1 or -1
+	local booth = part("Booth_" .. i, Vector3.new(4, 9, 3), pos + Vector3.new(0, 4.5, 0), Color3.fromRGB(215, 50, 50))
+	part("BoothGlass_" .. i, Vector3.new(2.8, 5, 0.2), pos + Vector3.new(0, 4.8, side * 1.55), Color3.fromRGB(180, 225, 250), { CanCollide = false })
+	board(booth, "Sign", "📞 База", Vector3.new(0, 7, 0), UDim2.fromOffset(110, 30), 220)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText, prompt.ObjectText, prompt.HoldDuration = "Позвонить по базе", "Будка", 0
+	prompt.RequiresLineOfSight, prompt.MaxActivationDistance = false, 9
+	prompt:SetAttribute("Booth", true)
+	prompt.Parent = booth
+	local click = Instance.new("ClickDetector")
+	click.MaxActivationDistance = 16
+	click.Parent = booth
+end
+
 -- столбы для объявлений
 for i, pos in Content.Poles do
 	local pole = part("AdPole_" .. i, Vector3.new(0.8, 9, 0.8), pos + Vector3.new(0, 4.5, 0), Color3.fromRGB(110, 90, 70))

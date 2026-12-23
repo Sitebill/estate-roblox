@@ -48,7 +48,7 @@ local toasts = text(gui, { Name = "Toast", AnchorPoint = Vector2.new(0.5, 0), Po
 	Size = UDim2.new(0.9, 0, 0, 40), TextSize = 20, TextStrokeTransparency = 0.3, Text = "" })
 
 -- звонок
-local call = round(make("Frame", { Name = "Call", Visible = false, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.52, 0),
+local call = round(make("Frame", { Name = "Call", Visible = false, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -90),
 	Size = UDim2.fromOffset(210, 120), BackgroundColor3 = DARK }, gui))
 local callName = text(call, { Name = "Who", Size = UDim2.new(1, 0, 0, 62), TextSize = 20 })
 button(call, { Name = "Accept", Text = "Ответить", Position = UDim2.fromOffset(8, 66), Size = UDim2.fromOffset(112, 46), BackgroundColor3 = GREEN },
@@ -78,7 +78,7 @@ local function adPower(ad, ends)
 end
 
 local refresh -- render объявлен ниже
-local adPanel = round(button(gui, { Name = "Ads", Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 62),
+local adPanel = round(button(gui, { Name = "Ads", Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 96),
 	Size = UDim2.fromOffset(230, 112), BackgroundColor3 = DARK, BackgroundTransparency = 0.15 }, function()
 	tab, picking, pickedFlat = "ads", nil, nil
 	laptop.Visible = true
@@ -250,7 +250,7 @@ function render()
 				row(flatText(f), BLUE, nil, f.id)
 			end
 		end
-		if not any then row("Бегите к домам с надписью «Сдам» 📋", DARK) end
+		if not any then row("Обзвоните базу в красной будке 📞 и бегите к найденным домам", DARK) end
 	elseif tab == "ads" then
 		row("Чем ярче шкала, тем чаще звонят. Реклама гаснет.", DARK)
 		for _, id in { "internet", "billboard" } do
@@ -324,6 +324,27 @@ local function markClients()
 	end
 end
 
+-- свой объект светится: заметно через весь город
+local function glow(house, on)
+	if not house then return end
+	local light = house:FindFirstChild("Glow")
+	if on and not light then
+		make("Highlight", { Name = "Glow", FillColor = Color3.fromRGB(70, 255, 130), FillTransparency = 0.55,
+			OutlineColor = Color3.fromRGB(150, 255, 180), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, house)
+	elseif not on and light then
+		light:Destroy()
+	end
+end
+
+-- собственник у двери тоже выдаёт, что квартира на рынке, — прячем его до обзвона
+local function showOwner(id, visible)
+	local owner = workspace:FindFirstChild("Owner_" .. id)
+	if not owner then return end
+	for _, p in owner:GetDescendants() do
+		if p:IsA("BasePart") then p.LocalTransparencyModifier = visible and 0 or 1 end
+	end
+end
+
 local function updateWorld()
 	markClients()
 	local nearest
@@ -343,11 +364,15 @@ local function updateWorld()
 				if m.flat == flat.id and not m.paper then meeting = m end
 			end
 			local locked = flat.level > state.level
+			local mine = flat.status == "signed"
+			local known = flat.status == "free" and flat.known
 			local label = door.Marker.Label
-			door.Marker.Enabled = true
-			-- показ виден издалека, обычные таблички — только рядом, чтобы не засорять экран
-			door.Marker.MaxDistance = meeting and 1000 or 260
-			prompt.Enabled = meeting ~= nil or flat.status == "free"
+			-- чужой рынок виден только после обзвона, свои объекты и показы — всегда и издалека
+			door.Marker.Enabled = meeting ~= nil or mine or known or flat.status == "rented"
+			door.Marker.MaxDistance = (meeting or mine) and 2000 or flat.status == "rented" and 70 or 400
+			prompt.Enabled = meeting ~= nil or known
+			glow(map:FindFirstChild("House_" .. flat.id), mine)
+			showOwner(flat.id, mine or known)
 			prompt.HoldDuration = meeting and 1 or 2
 			label.BackgroundColor3 = Color3.fromRGB(20, 24, 32)
 			if meeting then
@@ -404,12 +429,19 @@ local function updateWorld()
 	if gotState and root and not nearest then
 		local target
 		if signedCount() == 0 then
+			-- сначала к найденной квартире, а пока базу не обзвонили — к будке
 			local best = math.huge
 			for _, door in map:GetChildren() do
 				local prompt = door:FindFirstChildOfClass("ProximityPrompt")
 				local flat = prompt and flatById(prompt:GetAttribute("Flat"))
-				local gap = flat and flat.status == "free" and flat.level <= state.level and (door.Position - root.Position).Magnitude
+				local gap = flat and flat.status == "free" and flat.known and (door.Position - root.Position).Magnitude
 				if gap and gap < best then best, target = gap, door.Position end
+			end
+			if not target then
+				for _, booth in map:GetChildren() do
+					local gap = booth.Name:match("^Booth_%d") and (booth.Position - root.Position).Magnitude
+					if gap and gap < best then best, target = gap, booth.Position end
+				end
 			end
 		elseif #state.requests == 0 and not state.call and totalPower() < 0.05 then
 			local best = math.huge

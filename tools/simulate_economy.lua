@@ -7,7 +7,7 @@ local Ads = Content.Ads
 local function run(seed, sec)
 	local rng = Random.new(seed)
 	local money, xp, office, staff, rentAt = 0, 0, false, 0, 0
-	local signed, rented, ads, flyers, queue, owned, staffFree = {}, {}, {}, {}, {}, {}, {}
+	local known, signed, rented, ads, flyers, queue, owned, staffFree = {}, {}, {}, {}, {}, {}, {}, {}
 	local marks = {}
 	local free, charge, need = 0, 0, 6
 	local spent, earned, deals, sales, closed, dry = 0, 0, 0, 0, 0, 0
@@ -21,10 +21,10 @@ local function run(seed, sec)
 		for _, ends in flyers do p += left(Ads.flyer, ends, t) end
 		return math.min(p, Content.AdMax)
 	end
-	local function canSign()
+	local function canSign(hidden)
 		local best
 		for _, f in Content.Flats do
-			if f.level <= level() and not signed[f.id] and not rented[f.id] and (not best or f.level > best.level) then best = f end
+			if f.level <= level() and not signed[f.id] and not rented[f.id] and (hidden or known[f.id]) and (not best or f.level > best.level) then best = f end
 		end
 		return best
 	end
@@ -36,7 +36,7 @@ local function run(seed, sec)
 		return list
 	end
 	local function rentOut(f, t)
-		signed[f.id] = nil
+		signed[f.id], known[f.id] = nil, nil
 		rented[f.id] = t + rng:NextInteger(table.unpack(f.deal == "sale" and Content.SaleReturns or Content.Returns))
 		deals += 1
 	end
@@ -50,7 +50,7 @@ local function run(seed, sec)
 			rentAt = t + Content.Office.period
 		end
 		if office and t % 32 == 0 then
-			local f = canSign()
+			local f = canSign(true)
 			if f then signed[f.id] = true; xp += Content.XP.sign end
 		end
 
@@ -94,6 +94,10 @@ local function run(seed, sec)
 			if new and #available() < 3 then
 				signed[new.id] = true; xp += Content.XP.sign
 				free = t + 12
+			elseif not new and #available() < 3 and canSign(true) then
+				-- обзвон базы: дойти до будки и в среднем три звонка
+				known[canSign(true).id] = true
+				free = t + 9
 			elseif flat then
 				table.remove(queue, index)
 				free = t + (flat.deal == "sale" and sec * 2 or sec)

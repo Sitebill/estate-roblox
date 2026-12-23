@@ -65,7 +65,7 @@ local function push(player)
 	local flatList = {}
 	for _, f in Content.Flats do
 		table.insert(flatList, {
-			id = f.id, name = f.name, price = f.price, rooms = f.rooms, pets = f.pets, level = f.level, deal = f.deal,
+			id = f.id, name = f.name, price = f.price, rooms = f.rooms, pets = f.pets, level = f.level, deal = f.deal, known = s.known[f.id] == true,
 			status = s.rented[f.id] and "rented" or s.signed[f.id] and "signed" or "free",
 		})
 	end
@@ -130,6 +130,7 @@ local function sign(player, s, flat)
 		return false
 	end
 	s.signed[flat.id] = true
+	s.known[flat.id] = nil
 	local i = table.find(s.offers, flat.id)
 	if i then table.remove(s.offers, i) end
 	toast(player, "🤝 Договор заключён: " .. flat.name, true)
@@ -140,7 +141,44 @@ end
 -- сданная квартира уходит с рынка вместе с договором
 local function rentOut(s, flat)
 	s.signed[flat.id] = nil
+	s.known[flat.id] = nil -- освободится — придётся узнавать заново
 	s.rented[flat.id] = now() + between(flat.deal == "sale" and Content.SaleReturns or Content.Returns)
+end
+
+-- ===== Обзвон базы =====
+local function callBase(player, s)
+	local t = now()
+	if t < s.nextDial then return end
+	s.nextDial = t + Content.CallBase.cooldown
+	local hidden = {}
+	for _, f in Content.Flats do
+		if f.level <= levelOf(s) and not s.signed[f.id] and not s.rented[f.id] and not s.known[f.id] then
+			table.insert(hidden, f)
+		end
+	end
+	if #hidden == 0 then
+		toast(player, "📒 Всю доступную базу уже обзвонили", false)
+		return
+	end
+	if rng:NextNumber() > Content.CallBase.chance and s.misses < Content.CallBase.pity then
+		s.misses += 1
+		toast(player, "📞 Гудки… никто не сдаёт", false)
+		return
+	end
+	s.misses = 0
+	local f = hidden[rng:NextInteger(1, #hidden)]
+	s.known[f.id] = true
+	toast(player, ("✅ %s: %s!"):format(f.name, f.deal == "sale" and "продают" or "сдают"), true)
+	push(player)
+end
+
+-- по будке можно и нажимать кнопку, и просто кликать мышью или пальцем
+for _, d in workspace:WaitForChild("EstateMap"):GetDescendants() do
+	if d:IsA("ClickDetector") then
+		d.MouseClick:Connect(function(player)
+			if states[player] then callBase(player, states[player]) end
+		end)
+	end
 end
 
 -- ===== Показы =====
@@ -243,6 +281,10 @@ local function onPrompt(prompt, player)
 		push(player)
 		return
 	end
+	if prompt:GetAttribute("Booth") then
+		callBase(player, s)
+		return
+	end
 	if prompt:GetAttribute("Mfc") then
 		registerSale(player, s)
 		push(player)
@@ -269,7 +311,7 @@ local function onPrompt(prompt, player)
 		else
 			toast(player, "Клиент ещё в пути", false)
 		end
-	else
+	elseif s.known[flatId] then
 		sign(player, s, flats[flatId])
 	end
 	push(player)
@@ -502,7 +544,7 @@ local function tick(player, s)
 		if t >= at then
 			s.rented[id] = nil
 			changed = true
-			toast(player, "🔑 Освободилась квартира: " .. flats[id].name, true)
+			toast(player, "🔑 Кто-то снова выставил квартиру — обзвоните базу", true)
 		end
 	end
 	if s.call and t > s.call.ends then
@@ -554,7 +596,7 @@ local function add(player)
 	if states[player] then return end
 	states[player] = {
 		money = 0, deals = 0, xp = 0, rating = 5, ratingSum = 0, ratingCount = 0, lastTick = now(), ads = {}, flyers = {},
-		charge = 0, need = 3, -- первый звонок быстрый: хватает одной листовки
+		known = {}, misses = 0, nextDial = 0, charge = 0, need = 3, -- первый звонок быстрый: хватает одной листовки
 		requests = {}, meetings = {}, owned = {}, signed = {}, rented = {}, offers = {}, staff = {},
 	}
 	player.CharacterAdded:Connect(function(character)

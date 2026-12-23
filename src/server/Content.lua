@@ -71,6 +71,10 @@ Content.SaleChance = 0.7
 Content.PaperTime = 45
 Content.SaleReturns = { 240, 360 }
 
+-- обзвон базы: каждый звонок из будки с шансом открывает, кто что сдаёт или продаёт
+Content.Booths = { Vector3.new(-14, 0, -16), Vector3.new(72, 0, 16), Vector3.new(-78, 0, -16) }
+Content.CallBase = { chance = 0.35, pity = 4, cooldown = 0.6 } -- pity: после стольких неудач подряд повезёт точно
+
 -- деньги
 Content.Commission = 0.5 -- доля месячной аренды
 Content.OnTimeBonus = 1.2
