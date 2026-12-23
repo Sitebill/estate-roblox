@@ -6,7 +6,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 
 local Content = require(ServerScriptService.Estate.Content)
 local World = require(ServerScriptService.Estate.World)
-local T, Office, Staff = Content.Time, Content.Office, Content.Staff
+local T, Office, Staff, Ads = Content.Time, Content.Office, Content.Staff, Content.Ads
 
 local remote = Instance.new("RemoteEvent")
 remote.Name = "Deal"
@@ -30,9 +30,20 @@ local function toast(player, text, good)
 	remote:FireClient(player, "toast", { text = text, good = good })
 end
 
+-- сила одной рекламы сейчас: гаснет равномерно
+local function adPower(ad, ends, t)
+	return ends and ad.peak * math.clamp((ends - t) / ad.duration, 0, 1) or 0
+end
+
+local function totalPower(s, t)
+	local sum = adPower(Ads.internet, s.ads.internet, t) + adPower(Ads.billboard, s.ads.billboard, t)
+	for _, ends in s.flyers do sum += adPower(Ads.flyer, ends, t) end
+	return math.min(sum, Content.AdMax)
+end
+
 local function meetingFor(s, flatId)
 	for _, m in s.meetings do
-		if m.flat.id == flatId then return m end
+		if m.flat.id == flatId and not m.paper then return m end
 	end
 	return nil
 end
@@ -54,7 +65,7 @@ local function push(player)
 	local flatList = {}
 	for _, f in Content.Flats do
 		table.insert(flatList, {
-			id = f.id, name = f.name, price = f.price, rooms = f.rooms, pets = f.pets, level = f.level,
+			id = f.id, name = f.name, price = f.price, rooms = f.rooms, pets = f.pets, level = f.level, deal = f.deal,
 			status = s.rented[f.id] and "rented" or s.signed[f.id] and "signed" or "free",
 		})
 	end
@@ -65,15 +76,23 @@ local function push(player)
 	local meetings = {}
 	for _, m in s.meetings do
 		table.insert(meetings, { id = m.id, name = m.request.name, flat = m.flat.id, flatName = m.flat.name,
-			at = m.at, here = m.arrived == true, coming = m.actor ~= nil, byCar = m.byCar, problem = m.problem })
+			at = m.at, here = m.arrived == true, coming = m.actor ~= nil, byCar = m.byCar, problem = m.problem, paper = m.paper })
 	end
 
 	local current, following = Content.Levels[level], Content.Levels[level + 1]
+	local ads = {}
+	for _, id in { "internet", "billboard" } do
+		local ad = Ads[id]
+		ads[id] = { name = ad.name, text = ad.text, price = ad.price, level = ad.level, duration = ad.duration, peak = ad.peak, ends = s.ads[id] }
+	end
+	local flyers = {}
+	for i = 1, #Content.Poles do flyers[i] = s.flyers[i] or 0 end
 	remote:FireClient(player, "state", {
 		money = s.money, deals = s.deals, rating = s.rating,
+		ads = ads, flyers = flyers, flyer = Ads.flyer, adMax = Content.AdMax,
 		level = level, levelName = current.name, xp = s.xp,
 		nextXp = following and following.xp, unlock = following and following.unlock,
-		call = s.call and { name = s.call.name, ends = s.call.ends },
+		call = s.call and { name = s.call.name, ends = s.call.ends, deal = s.call.request.deal },
 		requests = s.requests, meetings = meetings, flats = flatList, shop = shop, slots = T.slots, offers = s.offers,
 		office = { open = s.office ~= nil, rentAt = s.office and s.office.rentAt, rent = Office.rent, price = Office.price, level = Office.level },
 		staff = { count = #s.staff, max = Staff.max[level] or 0, price = Staff.price, level = Staff.level, share = Staff.share },
@@ -110,7 +129,6 @@ local function sign(player, s, flat)
 		toast(player, ("🔒 «С вами пока не работаю»: нужен уровень %d"):format(flat.level), false)
 		return false
 	end
-	if not next(s.signed) then s.nextCall = now() + T.firstCall end
 	s.signed[flat.id] = true
 	local i = table.find(s.offers, flat.id)
 	if i then table.remove(s.offers, i) end
@@ -122,7 +140,7 @@ end
 -- сданная квартира уходит с рынка вместе с договором
 local function rentOut(s, flat)
 	s.signed[flat.id] = nil
-	s.rented[flat.id] = now() + between(Content.Returns)
+	s.rented[flat.id] = now() + between(flat.deal == "sale" and Content.SaleReturns or Content.Returns)
 end
 
 -- ===== Показы =====
@@ -136,10 +154,10 @@ local function removeMeeting(s, m, leave)
 end
 
 local function sendClient(player, s, m)
-	m.actor = World.arrive({ door = m.flat.door, name = m.request.name, owner = player.UserId, byCar = m.byCar }, function()
+	m.actor = World.arrive({ door = m.paper and Content.MfcDoor or m.flat.door, name = m.request.name, owner = player.UserId, byCar = m.byCar }, function()
 		if states[player] == s and table.find(s.meetings, m) then
 			m.arrived = true
-			toast(player, "🙋 " .. m.request.name .. " ждёт у двери", true)
+			toast(player, "🙋 " .. m.request.name .. (m.paper and " ждёт в МФЦ" or " ждёт у двери"), true)
 			push(player)
 		end
 	end)
@@ -148,42 +166,73 @@ end
 
 -- Что не понравилось клиенту; nil — всё подходит
 local function mismatch(request, flat)
+	if flat.deal ~= request.deal then return request.deal == "sale" and "🔑 хочу купить, а не снять" or "🔑 хочу снять, а не купить" end
 	if flat.price > request.budget then return "💸 дороже бюджета" end
 	if flat.rooms ~= request.rooms then return "🚪 нужно комнат: " .. request.rooms end
 	if request.pet and not flat.pets then return "🐱 нельзя с котом" end
 	return nil
 end
 
+local function payout(player, s, m, pay, stars, notes)
+	if m.problem then
+		pay *= Content.ProblemPenalty
+		stars -= 2
+		table.insert(notes, m.problem .. " −30%")
+	end
+	pay = math.floor(pay)
+	s.money += pay
+	s.deals += 1
+	rate(s, stars)
+	rentOut(s, m.flat)
+	local word = m.flat.deal == "sale" and "Продано" or "Сдано"
+	toast(player, ("🎉 %s! +%d  %s"):format(word, pay, table.concat(notes, "  ")), true)
+	gainXp(player, s, m.flat.deal == "sale" and Content.XP.sale or Content.XP.deal)
+end
+
 local function finish(player, s, m)
 	local why = mismatch(m.request, m.flat)
+	local onTime = now() <= m.at
 	if why then
 		rate(s, 2)
 		toast(player, "😕 " .. m.request.name .. ": " .. why, false)
 		gainXp(player, s, Content.XP.fail)
+	elseif m.flat.deal == "sale" then
+		if rng:NextNumber() > Content.SaleChance then
+			toast(player, "🤔 " .. m.request.name .. ": «Я ещё подумаю»", false)
+			gainXp(player, s, Content.XP.fail)
+		else
+			-- второй этап: клиент едет в МФЦ, туда надо успеть и агенту
+			m.actor.leave(true)
+			m.actor, m.arrived, m.paper, m.late = nil, false, true, not onTime
+			m.at = now() + Content.PaperTime
+			toast(player, "📝 " .. m.request.name .. " покупает! Бегите в МФЦ оформлять", true)
+			sendClient(player, s, m)
+			return
+		end
 	else
 		local pay = m.flat.price * Content.Commission
-		local stars = 5
-		local notes = {}
-		if now() <= m.at then
+		local stars, notes = 5, {}
+		if onTime then
 			pay *= Content.OnTimeBonus
 			table.insert(notes, "⏱ вовремя +20%")
 		else
 			stars -= 1
 		end
-		if m.problem then
-			pay *= Content.ProblemPenalty
-			stars -= 2
-			table.insert(notes, m.problem .. " −30%")
-		end
-		pay = math.floor(pay)
-		s.money += pay
-		s.deals += 1
-		rate(s, stars)
-		rentOut(s, m.flat)
-		toast(player, ("🎉 Сдано! +%d  %s"):format(pay, table.concat(notes, "  ")), true)
-		gainXp(player, s, Content.XP.deal)
+		payout(player, s, m, pay, stars, notes)
 	end
 	removeMeeting(s, m, why == nil)
+end
+
+local function registerSale(player, s)
+	for _, m in s.meetings do
+		if m.paper and m.arrived then
+			local pay = m.flat.price * Content.SaleCommission
+			payout(player, s, m, pay, m.late and 4 or 5, {})
+			removeMeeting(s, m, true)
+			return
+		end
+	end
+	toast(player, "Здесь пока некого оформлять", false)
 end
 
 local function onPrompt(prompt, player)
@@ -192,6 +241,20 @@ local function onPrompt(prompt, player)
 	if prompt:GetAttribute("Office") then
 		actions.office(player, s)
 		push(player)
+		return
+	end
+	if prompt:GetAttribute("Mfc") then
+		registerSale(player, s)
+		push(player)
+		return
+	end
+	local pole = prompt:GetAttribute("Pole")
+	if pole then
+		if adPower(Ads.flyer, s.flyers[pole], now()) <= 0 then
+			s.flyers[pole] = now() + Ads.flyer.duration
+			toast(player, "📌 Объявление расклеено", true)
+			push(player)
+		end
 		return
 	end
 	local flatId = prompt:GetAttribute("Flat")
@@ -220,10 +283,10 @@ local function makeRequest(s, name)
 	if #mine == 0 then return nil end
 	local f = mine[rng:NextInteger(1, #mine)]
 	return {
-		id = newId(), name = name, expires = now() + T.requestLives, created = now(),
-		budget = f.price + rng:NextInteger(0, 4) * 1000,
+		id = newId(), name = name, expires = now() + T.requestLives, created = now(), deal = f.deal,
+		budget = f.price + rng:NextInteger(0, 4) * (f.deal == "sale" and 100000 or 1000),
 		rooms = f.rooms,
-		pet = f.pets and rng:NextInteger(1, 2) == 1,
+		pet = f.deal == "rent" and f.pets and rng:NextInteger(1, 2) == 1,
 	}
 end
 
@@ -263,6 +326,17 @@ function actions.hire(player, s)
 	toast(player, "💼 " .. worker.name .. " теперь работает у вас", true)
 end
 
+function actions.advertise(player, s, id)
+	local ad = (id == "internet" or id == "billboard") and Ads[id]
+	if not ad then return end
+	if levelOf(s) < ad.level then toast(player, "🔒 Нужен уровень " .. ad.level, false) return end
+	if adPower(ad, s.ads[id], now()) > ad.peak * 0.5 then toast(player, "Эта реклама ещё работает", false) return end
+	if s.money < ad.price then toast(player, "Не хватает денег на рекламу", false) return end
+	s.money -= ad.price
+	s.ads[id] = now() + ad.duration
+	toast(player, ad.name .. " — реклама запущена!", true)
+end
+
 function actions.sign_offer(player, s, flatId)
 	if type(flatId) == "string" and table.find(s.offers, flatId) then sign(player, s, flats[flatId]) end
 end
@@ -274,8 +348,9 @@ function actions.answer(player, s, accept)
 			toast(player, "Сначала разберите заявки", false)
 			return
 		end
-		local request = makeRequest(s, s.call.name)
+		local request = s.call.request
 		if request then
+			request.expires, request.created = now() + T.requestLives, now()
 			table.insert(s.requests, request)
 			toast(player, "📝 Новая заявка в компьютере", true)
 		else
@@ -296,7 +371,7 @@ function actions.book(player, s, requestId, flatId, delay)
 	local at = now() + delay
 	for _, m in s.meetings do
 		if m.flat == flat then toast(player, "Здесь уже назначен показ", false) return end
-		if math.abs(m.at - at) < T.gap then toast(player, "На это время уже есть показ", false) return end
+		if not m.paper and math.abs(m.at - at) < T.gap then toast(player, "На это время уже есть показ", false) return end
 	end
 	for _, worker in s.staff do
 		if worker.flat == flat then toast(player, "Эту квартиру уже показывает сотрудник", false) return end
@@ -341,7 +416,7 @@ local function work(player, s, worker, t)
 			for _, flat in available(s) do
 				local taken = meetingFor(s, flat.id) ~= nil
 				for _, other in s.staff do taken = taken or other.flat == flat end
-				if not taken and not mismatch(request, flat) then
+				if not taken and flat.deal == "rent" and not mismatch(request, flat) then
 					table.remove(s.requests, i)
 					worker.flat = flat
 					toast(player, ("💼 %s ведёт клиента: %s"):format(worker.name, flat.name), true)
@@ -434,13 +509,17 @@ local function tick(player, s)
 		s.call, changed = nil, true
 		toast(player, "📵 Пропущенный звонок", false)
 	end
-	if not s.call and t >= s.nextCall and #available(s) > 0 then
-		if #s.requests < maxRequests(s) then
-			s.call = { name = randomName(), ends = t + T.callRings }
+	-- звонки «накапливаются» из силы рекламы: чем она слабее, тем реже
+	local step = math.min(t - s.lastTick, 2)
+	s.lastTick = t
+	if not s.call and #available(s) > 0 and #s.requests < maxRequests(s) then
+		s.charge += totalPower(s, t) * step
+		if s.charge >= s.need then
+			s.charge, s.need = 0, between(Content.CallCharge)
+			local request = makeRequest(s, randomName())
+			s.call = { name = request.name, ends = t + T.callRings, request = request }
 			changed = true
 		end
-		local wait = between(T.callEvery)
-		s.nextCall = t + (s.owned.ads and wait * 0.6 or wait)
 	end
 	for i = #s.requests, 1, -1 do
 		if t > s.requests[i].expires then
@@ -474,7 +553,8 @@ end)
 local function add(player)
 	if states[player] then return end
 	states[player] = {
-		money = 0, deals = 0, xp = 0, rating = 5, ratingSum = 0, ratingCount = 0, nextCall = 0,
+		money = 0, deals = 0, xp = 0, rating = 5, ratingSum = 0, ratingCount = 0, lastTick = now(), ads = {}, flyers = {},
+		charge = 0, need = 3, -- первый звонок быстрый: хватает одной листовки
 		requests = {}, meetings = {}, owned = {}, signed = {}, rented = {}, offers = {}, staff = {},
 	}
 	player.CharacterAdded:Connect(function(character)

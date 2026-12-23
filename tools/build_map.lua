@@ -62,6 +62,30 @@ for _, x in { 25.5, 34.5 } do
 end
 board(stop, "Sign", "🚌 Остановка", Vector3.new(0, 3, 0), UDim2.fromOffset(150, 32), 120)
 
+-- МФЦ: здесь оформляют продажи
+local mfc = Content.MfcDoor
+part("Mfc", Vector3.new(20, 13, 14), Vector3.new(mfc.X, 6.5, mfc.Z + 7), Color3.fromRGB(200, 225, 205))
+local mfcDoor = part("MfcDoor", Vector3.new(5, 7, 0.6), Vector3.new(mfc.X, 3.5, mfc.Z - 0.2), Color3.fromRGB(60, 140, 90))
+board(mfcDoor, "Sign", "🏛 МФЦ", Vector3.new(0, 11, -1), UDim2.fromOffset(150, 36), 200)
+local mfcPrompt = Instance.new("ProximityPrompt")
+mfcPrompt.ActionText, mfcPrompt.ObjectText, mfcPrompt.HoldDuration = "Оформить сделку", "МФЦ", 1.5
+mfcPrompt.RequiresLineOfSight, mfcPrompt.MaxActivationDistance, mfcPrompt.Enabled = false, 10, false
+mfcPrompt:SetAttribute("Mfc", true)
+mfcPrompt.Parent = mfcDoor
+
+-- столбы для объявлений
+for i, pos in Content.Poles do
+	local pole = part("AdPole_" .. i, Vector3.new(0.8, 9, 0.8), pos + Vector3.new(0, 4.5, 0), Color3.fromRGB(110, 90, 70))
+	local side = pos.Z < 0 and 1 or -1
+	part("Paper_" .. i, Vector3.new(2.4, 3, 0.2), pos + Vector3.new(0, 4.5, side * 0.55), Color3.fromRGB(255, 250, 220), { CanCollide = false, Transparency = 1 })
+	board(pole, "Sign", "📌", Vector3.new(0, 6, 0), UDim2.fromOffset(36, 36), 90)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText, prompt.ObjectText, prompt.HoldDuration = "Наклеить объявление", "Столб", 1.2
+	prompt.RequiresLineOfSight, prompt.MaxActivationDistance = false, 8
+	prompt:SetAttribute("Pole", i)
+	prompt.Parent = pole
+end
+
 for _, f in Content.Flats do
 	local side = f.door.Z < 0 and -1 or 1
 	local center = f.door + Vector3.new(0, 0, side * 10)
