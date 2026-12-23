@@ -10,7 +10,8 @@ local map = workspace:WaitForChild("EstateMap")
 local WHITE, DARK = Color3.new(1, 1, 1), Color3.fromRGB(28, 34, 46)
 local BLUE, GREEN, RED, GREY = Color3.fromRGB(46, 110, 220), Color3.fromRGB(46, 160, 90), Color3.fromRGB(200, 70, 70), Color3.fromRGB(70, 78, 95)
 
-local state = { meetings = {}, requests = {}, flats = {}, shop = {}, slots = {}, money = 0, deals = 0, rating = 5 }
+local state = { meetings = {}, requests = {}, flats = {}, shop = {}, slots = {}, offers = {}, money = 0, deals = 0, rating = 5,
+	level = 1, levelName = "", xp = 0, office = {}, staff = {} }
 local tab, picking, pickedFlat = "requests", nil, nil
 local gotState = false
 
@@ -41,9 +42,9 @@ local function button(parent, props, onClick)
 end
 
 local hud = round(text(gui, { Name = "Hud", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8),
-	Size = UDim2.fromOffset(330, 38), BackgroundTransparency = 0.2, BackgroundColor3 = DARK }))
+	Size = UDim2.fromOffset(350, 56), BackgroundTransparency = 0.2, BackgroundColor3 = DARK, TextSize = 17 }))
 
-local toasts = text(gui, { Name = "Toast", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 52),
+local toasts = text(gui, { Name = "Toast", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70),
 	Size = UDim2.new(0.9, 0, 0, 40), TextSize = 20, TextStrokeTransparency = 0.3, Text = "" })
 
 -- звонок
@@ -79,6 +80,37 @@ end
 
 local function petIcon(pets) return pets and "🐱 можно" or "🚫🐱" end
 
+local function money(n)
+	return (tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", ""))
+end
+
+local function flatById(id)
+	for _, f in state.flats do
+		if f.id == id then return f end
+	end
+	return nil
+end
+
+local function signedCount()
+	local n = 0
+	for _, f in state.flats do
+		if f.status == "signed" then n += 1 end
+	end
+	return n
+end
+
+local function flatText(f)
+	return ("%s — %s/мес • комнат %d • %s"):format(f.name, money(f.price), f.rooms, petIcon(f.pets))
+end
+
+local function meetingRow(m)
+	local left = math.floor(m.at - workspace:GetServerTimeNow())
+	local when = left >= 0 and ("через %d с"):format(left) or (m.here and "клиент ждёт!" or "время пришло!")
+	local how = m.here and "🙋 у двери" or m.coming and (m.byCar and "🚗 едет" or "🚌 едет") or (m.byCar and "🚗" or "🚌")
+	return ("%s • %s • %s • %s%s"):format(m.flatName, m.name, how, when, m.problem and (" • " .. m.problem) or ""),
+		left >= 0 and BLUE or RED
+end
+
 local render
 local function renderTabs()
 	for _, c in tabs:GetChildren() do
@@ -87,8 +119,8 @@ local function renderTabs()
 	local items = {
 		{ "requests", "Заявки " .. #state.requests },
 		{ "meetings", "Показы " .. #state.meetings },
-		{ "flats", ("Квартиры %d/%d"):format(#state.flats, state.totalFlats or 0) },
-		{ "shop", "Магазин" },
+		{ "flats", "Квартиры " .. signedCount() },
+		{ "career", "Карьера" },
 	}
 	for i, item in items do
 		button(tabs, { Name = item[1], Text = item[2], Size = UDim2.new(0.25, -5, 1, 0), LayoutOrder = i, TextSize = 14,
@@ -124,15 +156,18 @@ function render()
 				end, "Slot" .. delay)
 			end
 		else
+			if signedCount() == 0 then row("Свободных квартир нет — найдите собственника 📋", DARK) end
 			for _, f in state.flats do
-				row(("%s — %d • комнат %d • %s"):format(f.name, f.price, f.rooms, petIcon(f.pets)), BLUE, function()
-					pickedFlat = f.id
-					render()
-				end, f.id)
+				if f.status == "signed" then
+					row(flatText(f), BLUE, function()
+						pickedFlat = f.id
+						render()
+					end, f.id)
+				end
 			end
 		end
 	elseif tab == "requests" then
-		if #state.requests == 0 then row(#state.flats > 0 and "Ждите звонка 📞" or "Сначала заключите договор с собственником 📋", DARK) end
+		if #state.requests == 0 then row(signedCount() > 0 and "Ждите звонка 📞" or "Сначала заключите договор с собственником 📋", DARK) end
 		for _, r in state.requests do
 			row(("%s: до %d • комнат %d%s"):format(r.name, r.budget, r.rooms, r.pet and " • 🐱" or ""), BLUE, function()
 				picking, pickedFlat = r.id, nil
@@ -140,22 +175,49 @@ function render()
 			end, "Request")
 		end
 	elseif tab == "flats" then
-		if #state.flats == 0 then row("Бегите к домам с меткой 📋", DARK) end
-		for _, f in state.flats do
-			row(("%s — %d • комнат %d • %s"):format(f.name, f.price, f.rooms, petIcon(f.pets)), BLUE, nil, f.id)
+		for _, id in state.offers do
+			local f = flatById(id)
+			row("📋 Подписать: " .. flatText(f), GREEN, function() remote:FireServer("sign_offer", id) end, "Offer")
 		end
+		local any = false
+		for _, f in state.flats do
+			if f.status == "signed" then
+				any = true
+				row(flatText(f), BLUE, nil, f.id)
+			end
+		end
+		if not any then row("Бегите к домам с надписью «Сдам» 📋", DARK) end
 	elseif tab == "meetings" then
 		if #state.meetings == 0 then row("Показов нет", DARK) end
 		for _, m in state.meetings do
-			local left = math.floor(m.at - workspace:GetServerTimeNow())
-			local when = left >= 0 and ("через %d с"):format(left) or (m.here and "клиент ждёт!" or "время пришло!")
-			local how = m.here and "🙋 у двери" or m.coming and (m.byCar and "🚗 едет" or "🚌 едет") or (m.byCar and "🚗" or "🚌")
-			when = how .. " • " .. when
-			row(("%s • %s • %s%s"):format(m.flatName, m.name, when, m.problem and (" • " .. m.problem) or ""), left >= 0 and BLUE or RED)
+			local text_, color = meetingRow(m)
+			row(text_, color, nil, "M" .. m.id)
 		end
 	else
+		local next_ = state.nextXp and ("Опыт %d / %d. Дальше: %s"):format(state.xp, state.nextXp, state.unlock) or "Высший уровень"
+		row(("🎓 Уровень %d — %s\n%s"):format(state.level, state.levelName, next_), DARK)
+
+		local office, staff = state.office, state.staff
+		if office.open then
+			row(("🏢 Офис открыт. Аренда %s каждые 3 мин"):format(money(office.rent)), GREY, nil, "Office")
+		elseif state.level < (office.level or 2) then
+			row("🔒 Офис — с уровня " .. tostring(office.level), GREY, nil, "Office")
+		else
+			row(("🏢 Арендовать офис — %s (и %s за 3 мин)"):format(money(office.price), money(office.rent)), GREEN,
+				function() remote:FireServer("office") end, "Office")
+		end
+		if state.level < (staff.level or 3) then
+			row("🔒 Сотрудники — с уровня " .. tostring(staff.level), GREY, nil, "Hire")
+		elseif not office.open then
+			row("💼 Сотрудникам нужен офис", GREY, nil, "Hire")
+		elseif staff.count >= staff.max then
+			row(("💼 Сотрудников %d из %d"):format(staff.count, staff.max), GREY, nil, "Hire")
+		else
+			row(("💼 Нанять сотрудника (%d/%d) — %s, берёт %d%% комиссии"):format(staff.count, staff.max, money(staff.price), staff.share * 100),
+				GREEN, function() remote:FireServer("hire") end, "Hire")
+		end
 		for _, item in state.shop do
-			row(("%s — %s • %s"):format(item.name, item.text, item.owned and "✔ есть" or item.price), item.owned and GREY or GREEN, function()
+			row(("%s — %s • %s"):format(item.name, item.text, item.owned and "✔ есть" or money(item.price)), item.owned and GREY or GREEN, function()
 				remote:FireServer("buy", item.id)
 			end, item.id)
 		end
@@ -178,7 +240,7 @@ local function markClients()
 			local tag = make("BillboardGui", { Adornee = model.PrimaryPart, AlwaysOnTop = true, Size = UDim2.fromOffset(150, 30),
 				StudsOffsetWorldSpace = Vector3.new(0, 5, 0) }, mark)
 			round(text(tag, { Name = "Label", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 0.1, TextSize = 17,
-				BackgroundColor3 = Color3.fromRGB(230, 170, 0), Text = "⭐ " .. model:GetAttribute("ClientName") }))
+				BackgroundColor3 = Color3.fromRGB(230, 170, 0), Text = model:GetAttribute("ClientName") }))
 		elseif not mine and mark then
 			mark:Destroy()
 		end
@@ -193,40 +255,55 @@ local function updateWorld()
 	end
 	for _, door in map:GetChildren() do
 		local prompt = door:FindFirstChildOfClass("ProximityPrompt")
-		if prompt then
-			local signed = false
-			for _, f in state.flats do
-				if f.id == prompt:GetAttribute("Flat") then signed = true end
-			end
+		local flat = prompt and flatById(prompt:GetAttribute("Flat"))
+		if flat then
 			local meeting
 			for _, m in state.meetings do
-				if m.flat == prompt:GetAttribute("Flat") then meeting = m end
+				if m.flat == flat.id then meeting = m end
 			end
-			prompt.Enabled = gotState and (not signed or meeting ~= nil)
-			prompt.HoldDuration = signed and 1 or 2
-			if not signed then
-				prompt.ActionText = "Заключить договор"
-			elseif meeting then
-				prompt.ActionText = meeting.problem and ("Починить: " .. meeting.problem) or "Показать квартиру"
-			end
-			door.Marker.Enabled = gotState and (not signed or meeting ~= nil)
-			if not signed then door.Marker.Label.Text = "📋 Ищу агента" end
+			local locked = flat.level > state.level
+			local label = door.Marker.Label
+			door.Marker.Enabled = true
+			-- показ виден издалека, обычные таблички — только рядом, чтобы не засорять экран
+			door.Marker.MaxDistance = meeting and 1000 or 260
+			prompt.Enabled = meeting ~= nil or flat.status == "free"
+			prompt.HoldDuration = meeting and 1 or 2
+			label.BackgroundColor3 = Color3.fromRGB(20, 24, 32)
 			if meeting then
+				prompt.ActionText = meeting.problem and ("Починить: " .. meeting.problem) or "Показать квартиру"
 				local left = math.floor(meeting.at - workspace:GetServerTimeNow())
-				door.Marker.Label.Text = left >= 0 and ("📍 %s • %d с"):format(meeting.name, left) or ("❗ %s ждёт"):format(meeting.name)
-			end
-			if meeting and nearest and meeting.id == nearest.id then
-				beamEnd.WorldPosition = door.Position
+				label.Text = left >= 0 and ("📍 %s • %d с"):format(meeting.name, left) or ("❗ %s ждёт"):format(meeting.name)
+				if nearest and meeting.id == nearest.id then beamEnd.WorldPosition = door.Position end
+			elseif flat.status == "rented" then
+				label.Text = "🔒 Сдано"
+				label.BackgroundColor3 = Color3.fromRGB(90, 90, 100)
+			elseif flat.status == "signed" then
+				label.Text = ("✅ Ваш объект\n%s/мес"):format(money(flat.price))
+				label.BackgroundColor3 = Color3.fromRGB(35, 120, 70)
+			else
+				prompt.ActionText = locked and ("Нужен уровень " .. flat.level) or "Заключить договор"
+				label.Text = ("Сдам %s/мес%s"):format(money(flat.price), locked and ("\n🔒 уровень " .. flat.level) or "")
+				label.BackgroundColor3 = locked and Color3.fromRGB(90, 90, 100) or Color3.fromRGB(190, 60, 50)
 			end
 		end
 	end
+
+	local officeDoor = map:FindFirstChild("OfficeDoor")
+	if officeDoor then
+		officeDoor.ProximityPrompt.Enabled = not state.office.open
+		officeDoor.Sign.Label.Text = state.office.open and "🏢 Ваше агентство"
+			or ("🏢 Офис сдаётся%s"):format(state.level < (state.office.level or 2) and " 🔒 ур. 2" or "")
+	end
+
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	-- пока договоров нет, луч ведёт к ближайшему собственнику
+	-- пока предлагать нечего, луч ведёт к ближайшему доступному собственнику
 	local toOwner = false
-	if gotState and root and #state.flats == 0 then
+	if gotState and root and not nearest and signedCount() == 0 then
 		local best = math.huge
 		for _, door in map:GetChildren() do
-			local gap = door:FindFirstChildOfClass("ProximityPrompt") and (door.Position - root.Position).Magnitude
+			local prompt = door:FindFirstChildOfClass("ProximityPrompt")
+			local flat = prompt and flatById(prompt:GetAttribute("Flat"))
+			local gap = flat and flat.status == "free" and flat.level <= state.level and (door.Position - root.Position).Magnitude
 			if gap and gap < best then
 				best, toOwner = gap, true
 				beamEnd.WorldPosition = door.Position
@@ -238,8 +315,13 @@ local function updateWorld()
 end
 
 local function updateHud()
-	hud.Text = gotState and #state.flats == 0 and "📋 Договоритесь с собственником"
-		or ("💰 %d    ⭐ %s    🤝 %d"):format(state.money, tostring(state.rating), state.deals)
+	local xp = state.nextXp and ("%d/%d"):format(state.xp, state.nextXp) or tostring(state.xp)
+	local rent = ""
+	if state.office.open then
+		rent = ("  •  аренда через %d с"):format(math.max(0, state.office.rentAt - workspace:GetServerTimeNow()))
+	end
+	hud.Text = ("💰 %s    ⭐ %s    🤝 %d\n🎓 %d. %s  %s%s"):format(
+		money(state.money), tostring(state.rating), state.deals, state.level, state.levelName, xp, rent)
 	openButton.Text = #state.requests > 0 and ("💻 " .. #state.requests) or "💻"
 	call.Visible = state.call ~= nil
 	if state.call then
@@ -274,7 +356,13 @@ RunService.Heartbeat:Connect(function(dt)
 	elapsed = 0
 	updateHud()
 	updateWorld()
-	if laptop.Visible and tab == "meetings" then render() end
+	-- только подписи: пересоздание кнопок по таймеру съедало нажатия
+	if laptop.Visible and tab == "meetings" then
+		for _, m in state.meetings do
+			local button_ = list:FindFirstChild("M" .. m.id)
+			if button_ then button_.Text, button_.BackgroundColor3 = meetingRow(m) end
+		end
+	end
 end)
 
 -- повторяем, пока сервер не ответит: первый сигнал может прийти раньше, чем он заведёт игрока

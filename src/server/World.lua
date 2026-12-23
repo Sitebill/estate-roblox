@@ -6,7 +6,8 @@ local World = {}
 
 local rng = Random.new()
 local BUS_STOP = Vector3.new(30, 0, -11)
-local ROAD_START, ROAD_END = -82, 142
+local ROAD_START, ROAD_END = -120, 205
+local OFFICE_DOOR = Vector3.new(0, 0, -23)
 local WALK_ANIM, IDLE_ANIM = "rbxassetid://507777826", "rbxassetid://507766388"
 -- прохожие ходят между этими точками; inside = заходит внутрь и пропадает на время
 local PLACES = {
@@ -17,7 +18,8 @@ local PLACES = {
 	{ pos = Vector3.new(90, 0, 11) },
 	{ pos = Vector3.new(90, 0, -11) },
 	{ pos = Vector3.new(-30, 0, -11) },
-	{ pos = Vector3.new(135, 0, 11) },
+	{ pos = Vector3.new(180, 0, 11) },
+	{ pos = Vector3.new(-110, 0, -11) },
 }
 
 PhysicsService:RegisterCollisionGroup("Npc")
@@ -138,7 +140,7 @@ function World.arrive(info, onArrived)
 	local function alive() return not actor.gone end
 	local function mark(model)
 		model:SetAttribute("ClientOwner", info.owner)
-		model:SetAttribute("ClientName", info.name)
+		model:SetAttribute("ClientName", "⭐ " .. info.name)
 	end
 
 	function actor.destroy()
@@ -203,6 +205,56 @@ function World.placeOwner(flat)
 	npc.Name = "Owner_" .. flat.id
 	npc:PivotTo(CFrame.lookAt(npc:GetPivot().Position, npc:GetPivot().Position + Vector3.new(0, 0, -side)))
 	npc.HumanoidRootPart.Anchored = true
+end
+
+-- Посетитель офиса: пришёл со стороны, вошёл — тогда и появляется заявка
+function World.visit(name, owner, onArrived)
+	task.spawn(function()
+		local start = Vector3.new(rng:NextInteger(0, 1) == 0 and -50 or 55, 0, 11)
+		local npc = createNpc(Color3.fromHSV(rng:NextNumber(), 0.75, 0.9), start, 18)
+		if not npc then return end
+		npc:SetAttribute("ClientOwner", owner)
+		npc:SetAttribute("ClientName", "⭐ " .. name)
+		if walkTo(npc, OFFICE_DOOR, function() return true end) then onArrived() end
+		npc:Destroy()
+	end)
+end
+
+-- Сотрудник агентства: ждёт у офиса и сам ходит на показы
+function World.employee(slot, name, owner)
+	local actor = { gone = false }
+	local home = Vector3.new(11 + slot * 3, 0, -22)
+	local npc
+	local function alive() return not actor.gone end
+
+	task.spawn(function()
+		npc = createNpc(Color3.fromRGB(30, 90, 200), home, 18)
+		if not npc then return end
+		if actor.gone then npc:Destroy() return end
+		npc:SetAttribute("ClientOwner", owner)
+		npc:SetAttribute("ClientName", name)
+	end)
+
+	function actor.destroy()
+		actor.gone = true
+		if npc then npc:Destroy() end
+	end
+
+	function actor.job(door, showTime, done)
+		task.spawn(function()
+			while not npc and alive() do task.wait(0.2) end
+			local side = door.Z < 0 and -1 or 1
+			if npc and walkTo(npc, door + Vector3.new(4, 0, -side), alive) then
+				task.wait(showTime)
+				if alive() then
+					done()
+					walkTo(npc, home, alive)
+				end
+			end
+		end)
+	end
+
+	return actor
 end
 
 function World.startPassersby(count)
