@@ -34,6 +34,26 @@ part("Road", Vector3.new(230, 0.2, 14), Vector3.new(30, 0.1, 0), Color3.fromRGB(
 local office = part("Office", Vector3.new(20, 12, 10), Vector3.new(0, 6, -30), Color3.fromRGB(235, 235, 240))
 board(office, "Sign", "🏢 Агентство", Vector3.new(0, 9, 0), UDim2.fromOffset(200, 40), 120)
 
+-- магазины
+local function shop(name, x, color)
+	local b = part("Shop_" .. x, Vector3.new(20, 11, 14), Vector3.new(x, 5.5, 38), color)
+	part("ShopDoor_" .. x, Vector3.new(5, 7, 0.4), Vector3.new(x, 3.5, 30.9), Color3.fromRGB(170, 220, 245))
+	part("ShopAwning_" .. x, Vector3.new(20, 0.6, 3), Vector3.new(x, 8.5, 29.6), Color3.fromRGB(240, 240, 240), { CanCollide = false })
+	board(b, "Sign", name, Vector3.new(0, 8, 0), UDim2.fromOffset(150, 32), 120)
+end
+shop("🛒 Продукты", 0, Color3.fromRGB(235, 120, 90))
+shop("☕ Кафе", 26, Color3.fromRGB(150, 110, 80))
+
+-- тротуары и остановка
+for _, z in { -11, 11 } do
+	part("Walk_" .. z, Vector3.new(230, 0.15, 6), Vector3.new(30, 0.08, z), Color3.fromRGB(190, 190, 185))
+end
+local stop = part("BusStop", Vector3.new(10, 0.5, 4), Vector3.new(30, 8, -15), Color3.fromRGB(60, 110, 200), { CanCollide = false })
+for _, x in { 25.5, 34.5 } do
+	part("Pole_" .. x, Vector3.new(0.5, 8, 0.5), Vector3.new(x, 4, -16), Color3.fromRGB(80, 80, 90))
+end
+board(stop, "Sign", "🚌 Остановка", Vector3.new(0, 3, 0), UDim2.fromOffset(150, 32), 120)
+
 for _, f in Content.Flats do
 	local side = f.door.Z < 0 and -1 or 1
 	local center = f.door + Vector3.new(0, 0, side * 10)
@@ -56,5 +76,5 @@ if not sp then
 	sp = Instance.new("SpawnLocation")
 	sp.Parent = workspace
 end
-sp.Anchored, sp.Size, sp.CFrame = true, Vector3.new(6, 1, 6), CFrame.lookAt(Vector3.new(0, 0.5, -12), Vector3.new(30, 0.5, -12))
+sp.Anchored, sp.Size, sp.CFrame = true, Vector3.new(6, 1, 6), CFrame.lookAt(Vector3.new(0, 0.5, -19), Vector3.new(30, 0.5, -19))
 return "map parts: " .. #map:GetChildren()

@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Content = require(ServerScriptService.Estate.Content)
+local World = require(ServerScriptService.Estate.World)
 local T = Content.Time
 
 local remote = Instance.new("RemoteEvent")
@@ -39,7 +40,7 @@ local function push(player)
 	local meetings = {}
 	for _, m in s.meetings do
 		table.insert(meetings, { id = m.id, name = m.request.name, flat = m.flat.id, flatName = m.flat.name,
-			at = m.at, here = m.npc ~= nil, problem = m.problem })
+			at = m.at, here = m.arrived == true, coming = m.actor ~= nil, byCar = m.byCar, problem = m.problem })
 	end
 	remote:FireClient(player, "state", {
 		money = s.money, deals = s.deals, rating = s.rating,
@@ -60,8 +61,11 @@ local function makeRequest()
 	}
 end
 
-local function removeMeeting(s, m)
-	if m.npc then m.npc:Destroy() end
+-- leave: nil — убрать сразу, true/false — клиент уходит довольным или нет
+local function removeMeeting(s, m, leave)
+	if m.actor then
+		if leave == nil then m.actor.destroy() else m.actor.leave(leave) end
+	end
 	local i = table.find(s.meetings, m)
 	if i then table.remove(s.meetings, i) end
 end
@@ -72,28 +76,15 @@ local function rate(s, stars)
 	s.rating = math.floor(s.ratingSum / s.ratingCount * 10 + 0.5) / 10
 end
 
-local function spawnClient(player, s, m)
-	m.spawning = true
-	task.spawn(function()
-		local ok, npc = pcall(function()
-			-- без цветов описание даёт полностью чёрную фигуру
-			local look = Instance.new("HumanoidDescription")
-			local skin, shirt = Color3.fromRGB(234, 184, 146), Color3.fromHSV(rng:NextNumber(), 0.6, 0.85)
-			look.HeadColor, look.LeftArmColor, look.RightArmColor = skin, skin, skin
-			look.TorsoColor, look.LeftLegColor, look.RightLegColor = shirt, Color3.fromRGB(50, 60, 90), Color3.fromRGB(50, 60, 90)
-			return Players:CreateHumanoidModelFromDescriptionAsync(look, Enum.HumanoidRigType.R15)
-		end)
-		if not ok then warn("NPC не создан: " .. tostring(npc)) m.spawning = false return end
-		if states[player] ~= s or not table.find(s.meetings, m) then npc:Destroy() return end
-		npc.Name = "Client_" .. m.id
-		npc.Humanoid.DisplayName = m.request.name
-		npc.Humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
-		npc:PivotTo(CFrame.new(m.flat.door + Vector3.new(4, 3, 0)))
-		npc.HumanoidRootPart.Anchored = true
-		npc.Parent = workspace
-		m.npc = npc
-		push(player)
+local function sendClient(player, s, m)
+	m.actor = World.arrive({ door = m.flat.door, name = m.request.name, owner = player.UserId, byCar = m.byCar }, function()
+		if states[player] == s and table.find(s.meetings, m) then
+			m.arrived = true
+			toast(player, "🙋 " .. m.request.name .. " ждёт у двери", true)
+			push(player)
+		end
 	end)
+	push(player)
 end
 
 -- Что не понравилось клиенту; nil — всё подходит
@@ -130,7 +121,7 @@ local function finish(player, s, m)
 		rate(s, stars)
 		toast(player, ("🎉 Сдано! +%d  %s"):format(pay, table.concat(notes, "  ")), true)
 	end
-	removeMeeting(s, m)
+	removeMeeting(s, m, why == nil)
 	push(player)
 end
 
@@ -144,10 +135,10 @@ local function onPrompt(prompt, player)
 				m.problem = nil
 				toast(player, "🔧 Исправлено!", true)
 				push(player)
-			elseif m.npc then
+			elseif m.arrived then
 				finish(player, s, m)
 			else
-				toast(player, "Клиент ещё не подошёл", false)
+				toast(player, "Клиент ещё в пути", false)
 			end
 			return
 		end
@@ -195,7 +186,7 @@ function actions.book(player, s, requestId, flatId, delay)
 	end
 	local request = table.remove(s.requests, index)
 	table.insert(s.meetings, {
-		id = newId(), request = request, flat = flat, at = at,
+		id = newId(), request = request, flat = flat, at = at, byCar = rng:NextInteger(1, 2) == 1,
 		problem = rng:NextNumber() < Content.ProblemChance and Content.Problems[rng:NextInteger(1, #Content.Problems)] or nil,
 	})
 	toast(player, "📅 Показ назначен: " .. flat.name, true)
@@ -243,7 +234,7 @@ local function tick(player, s)
 	end
 	for i = #s.requests, 1, -1 do
 		if t > s.requests[i].expires then
-			toast(player, s.requests[i].name .. " ушёл к другому агенту", false)
+			toast(player, s.requests[i].name .. ": клиент ушёл к другому агенту", false)
 			table.remove(s.requests, i)
 			changed = true
 		end
@@ -252,15 +243,17 @@ local function tick(player, s)
 		local m = s.meetings[i]
 		if t > m.at + T.late then
 			rate(s, 1)
-			toast(player, "⌛ " .. m.request.name .. " не дождался вас", false)
-			removeMeeting(s, m)
+			toast(player, "⌛ " .. m.request.name .. ": клиент не дождался вас", false)
+			removeMeeting(s, m, false)
 			changed = true
-		elseif not m.npc and not m.spawning and t >= m.at - T.comeEarly then
-			spawnClient(player, s, m)
+		elseif not m.actor and t >= m.at - T.comeEarly then
+			sendClient(player, s, m)
 		end
 	end
 	if changed then push(player) end
 end
+
+World.startPassersby(8)
 
 task.spawn(function()
 	while true do
@@ -287,7 +280,7 @@ Players.PlayerRemoving:Connect(function(player)
 	local s = states[player]
 	if s then
 		for _, m in s.meetings do
-			if m.npc then m.npc:Destroy() end
+			if m.actor then m.actor.destroy() end
 		end
 	end
 	states[player] = nil

@@ -141,7 +141,9 @@ function render()
 		if #state.meetings == 0 then row("Показов нет", DARK) end
 		for _, m in state.meetings do
 			local left = math.floor(m.at - workspace:GetServerTimeNow())
-			local when = left >= 0 and ("через %d с"):format(left) or "клиент ждёт!"
+			local when = left >= 0 and ("через %d с"):format(left) or (m.here and "клиент ждёт!" or "время пришло!")
+			local how = m.here and "🙋 у двери" or m.coming and (m.byCar and "🚗 едет" or "🚌 едет") or (m.byCar and "🚗" or "🚌")
+			when = how .. " • " .. when
 			row(("%s • %s • %s%s"):format(m.flatName, m.name, when, m.problem and (" • " .. m.problem) or ""), left >= 0 and BLUE or RED)
 		end
 	else
@@ -158,7 +160,26 @@ local beamEnd = make("Attachment", { Name = "GuideEnd" }, workspace.Terrain)
 local beam = make("Beam", { Name = "Guide", Width0 = 1.2, Width1 = 1.2, FaceCamera = true, Enabled = false,
 	Color = ColorSequence.new(Color3.fromRGB(255, 220, 60)), Transparency = NumberSequence.new(0.25), Attachment1 = beamEnd }, workspace.Terrain)
 
+-- метка «ваш клиент» на человеке, машине и автобусе
+local function markClients()
+	for _, model in workspace:GetChildren() do
+		local mine = model:GetAttribute("ClientOwner") == player.UserId
+		local mark = model:FindFirstChild("Mine")
+		if mine and not mark and model:IsA("Model") and model.PrimaryPart then
+			mark = make("Folder", { Name = "Mine" }, model)
+			make("Highlight", { Adornee = model, FillTransparency = 1, OutlineColor = Color3.fromRGB(255, 220, 60) }, mark)
+			local tag = make("BillboardGui", { Adornee = model.PrimaryPart, AlwaysOnTop = true, Size = UDim2.fromOffset(150, 30),
+				StudsOffsetWorldSpace = Vector3.new(0, 5, 0) }, mark)
+			round(text(tag, { Name = "Label", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 0.1, TextSize = 17,
+				BackgroundColor3 = Color3.fromRGB(230, 170, 0), Text = "⭐ " .. model:GetAttribute("ClientName") }))
+		elseif not mine and mark then
+			mark:Destroy()
+		end
+	end
+end
+
 local function updateWorld()
+	markClients()
 	local nearest
 	for _, m in state.meetings do
 		if not nearest or m.at < nearest.at then nearest = m end
@@ -221,7 +242,7 @@ end)
 local elapsed = 0
 RunService.Heartbeat:Connect(function(dt)
 	elapsed += dt
-	if elapsed < 1 then return end
+	if elapsed < 0.5 then return end
 	elapsed = 0
 	updateHud()
 	updateWorld()

@@ -10,6 +10,7 @@ rbxmcp = root / "tools" / "rbxmcp.py"
 studio = sys.argv[1]
 SCRIPTS = [  # файл, родитель (выражение Luau), имя, класс
     ("src/server/Content.lua", "estate", "Content", "ModuleScript"),
+    ("src/server/World.lua", "estate", "World", "ModuleScript"),
     ("src/server/DealService.server.lua", "estate", "DealService", "Script"),
     ("src/client/Game.client.lua", "game.StarterPlayer.StarterPlayerScripts", "EstateClient", "LocalScript"),
 ]
