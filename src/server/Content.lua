@@ -75,6 +75,8 @@ Content.SaleReturns = { 240, 360 }
 Content.Booths = { Vector3.new(-14, 0, -16), Vector3.new(72, 0, 16), Vector3.new(-78, 0, -16) }
 Content.CallBase = { chance = 0.35, pity = 4, cooldown = 0.6 } -- pity: после стольких неудач подряд повезёт точно
 
+Content.SaveEvery = 60 -- автосохранение, секунды; ещё сохраняем при выходе и остановке сервера
+
 -- деньги
 Content.Commission = 0.5 -- доля месячной аренды
 Content.OnTimeBonus = 1.2

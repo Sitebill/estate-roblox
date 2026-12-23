@@ -6,6 +6,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 
 local Content = require(ServerScriptService.Estate.Content)
 local World = require(ServerScriptService.Estate.World)
+local Progress = require(ServerScriptService.Estate.Progress)
 local T, Office, Staff, Ads = Content.Time, Content.Office, Content.Staff, Content.Ads
 
 local remote = Instance.new("RemoteEvent")
@@ -444,6 +445,12 @@ remote.OnServerEvent:Connect(function(player, action, ...)
 	if action == "ready" then
 		s.ready = true
 		push(player)
+		if not s.canSave then
+			toast(player, "⚠️ Прогресс сейчас не сохраняется", false)
+		elseif s.welcome then
+			s.welcome = false
+			toast(player, "💾 С возвращением! Прогресс восстановлен", true)
+		end
 	elseif type(action) == "string" and actions[action] then
 		actions[action](player, s, ...)
 		push(player)
@@ -592,9 +599,53 @@ task.spawn(function()
 	end
 end)
 
+-- переносит сохранённое в свежее состояние; незнакомые id (квартиру убрали из игры) пропускает
+local function restore(player, s, data)
+	local t = now()
+	for _, key in { "money", "deals", "xp", "ratingSum", "ratingCount" } do
+		s[key] = tonumber(data[key]) or s[key]
+	end
+	if s.ratingCount > 0 then s.rating = math.floor(s.ratingSum / s.ratingCount * 10 + 0.5) / 10 end
+	s.owned = data.owned or {}
+	for _, id in data.signed or {} do
+		if flats[id] then s.signed[id] = true end
+	end
+	for _, id in data.known or {} do
+		if flats[id] then s.known[id] = true end
+	end
+	for id, left in data.rented or {} do
+		if flats[id] then s.rented[id] = t + left end
+	end
+	for id, left in data.ads or {} do
+		if Ads[id] then s.ads[id] = t + left end
+	end
+	for i, left in data.flyers or {} do
+		local index = tonumber(i)
+		if index and Content.Poles[index] then s.flyers[index] = t + left end
+	end
+	if data.rentLeft then
+		s.office = { rentAt = t + data.rentLeft, walkAt = t + 10, ownerAt = t + 15 }
+		for slot, name in data.staff or {} do
+			table.insert(s.staff, { name = name, freeAt = t + 5, actor = World.employee(slot, "💼 " .. name, player.UserId) })
+		end
+	end
+end
+
+local pending = 0 -- незаконченные записи: сервер не должен выключиться раньше них
+local function save(player, s)
+	if not s.canSave or s.saving then return end
+	s.saving = true
+	pending += 1
+	Progress.save(player.UserId, Progress.snapshot(s, now()))
+	s.saving = false
+	pending -= 1
+end
+
+local loading = {}
 local function add(player)
-	if states[player] then return end
-	states[player] = {
+	if states[player] or loading[player] then return end
+	loading[player] = true
+	local s = {
 		money = 0, deals = 0, xp = 0, rating = 5, ratingSum = 0, ratingCount = 0, lastTick = now(), ads = {}, flyers = {},
 		known = {}, misses = 0, nextDial = 0, charge = 0, need = 3, -- первый звонок быстрый: хватает одной листовки
 		requests = {}, meetings = {}, owned = {}, signed = {}, rented = {}, offers = {}, staff = {},
@@ -603,19 +654,47 @@ local function add(player)
 		character:WaitForChild("Humanoid")
 		applySpeed(player)
 	end)
+	-- пока идёт загрузка, игрока для игры ещё нет: клиент повторяет «ready», пока не получит состояние
+	local ok, data = Progress.load(player.UserId)
+	loading[player] = nil
+	if not player.Parent then return end
+	s.canSave = ok
+	if ok and data then
+		restore(player, s, data)
+		s.welcome = true
+	end
+	s.lastTick = now()
+	states[player] = s
 	applySpeed(player)
 end
 Players.PlayerAdded:Connect(add)
-for _, p in Players:GetPlayers() do add(p) end
+for _, p in Players:GetPlayers() do task.spawn(add, p) end
+
 Players.PlayerRemoving:Connect(function(player)
 	local s = states[player]
 	if s then
+		s.saving = false
+		save(player, s) -- до удаления сотрудников: их имена входят в сохранение
 		for _, m in s.meetings do
 			if m.actor then m.actor.destroy() end
 		end
 		for _, worker in s.staff do worker.actor.destroy() end
 	end
 	states[player] = nil
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(Content.SaveEvery)
+		for player, s in states do task.spawn(save, player, s) end
+	end
+end)
+
+-- сервер выключается: дождаться записи всех игроков
+game:BindToClose(function()
+	for player, s in states do task.spawn(save, player, s) end
+	task.wait() -- дать PlayerRemoving начать свою запись
+	while pending > 0 do task.wait(0.1) end
 end)
 
 -- последними и отдельными потоками: функции ждут между созданиями, а игроки должны подключаться сразу
