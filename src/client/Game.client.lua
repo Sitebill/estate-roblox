@@ -12,6 +12,7 @@ local BLUE, GREEN, RED, GREY = Color3.fromRGB(46, 110, 220), Color3.fromRGB(46, 
 
 local state = { meetings = {}, requests = {}, flats = {}, shop = {}, slots = {}, money = 0, deals = 0, rating = 5 }
 local tab, picking, pickedFlat = "requests", nil, nil
+local gotState = false
 
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn = "DealGui", false
@@ -223,7 +224,7 @@ end
 local toastId = 0
 remote.OnClientEvent:Connect(function(kind, data)
 	if kind == "state" then
-		state = data
+		state, gotState = data, true
 		updateHud()
 		updateWorld()
 		render()
@@ -249,4 +250,10 @@ RunService.Heartbeat:Connect(function(dt)
 	if laptop.Visible and tab == "meetings" then render() end
 end)
 
-remote:FireServer("ready")
+-- повторяем, пока сервер не ответит: первый сигнал может прийти раньше, чем он заведёт игрока
+task.spawn(function()
+	while not gotState do
+		remote:FireServer("ready")
+		task.wait(1)
+	end
+end)

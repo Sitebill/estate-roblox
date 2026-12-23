@@ -253,8 +253,6 @@ local function tick(player, s)
 	if changed then push(player) end
 end
 
-World.startPassersby(8)
-
 task.spawn(function()
 	while true do
 		for player, s in states do tick(player, s) end
@@ -285,3 +283,6 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	states[player] = nil
 end)
+
+-- последней и отдельным потоком: функция ждёт между прохожими, а игроки должны подключаться сразу
+task.spawn(World.startPassersby, 8)
