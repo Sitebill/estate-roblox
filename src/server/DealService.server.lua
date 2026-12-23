@@ -1,11 +1,11 @@
--- Одна сделка: встреча -> показ -> разбор. Всё решает сервер, клиент только рисует присланный экран
--- и возвращает id нажатой кнопки.
+-- Цикл: звонок → заявка → квартира и время → показ → деньги. Всё решает сервер,
+-- клиент получает снимок состояния и присылает действия.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Content = require(ServerScriptService.Estate.Content)
-local map = workspace:WaitForChild("EstateMap")
+local T = Content.Time
 
 local remote = Instance.new("RemoteEvent")
 remote.Name = "Deal"
@@ -13,278 +13,282 @@ remote.Parent = ReplicatedStorage
 
 local rng = Random.new()
 local states = {}
+local nextId = 0
 
-local function show(player, title, text, buttons, onPick)
+local flats = {}
+for _, f in Content.Flats do flats[f.id] = f end
+
+local function now() return workspace:GetServerTimeNow() end
+local function newId() nextId += 1 return nextId end
+
+local function toast(player, text, good)
+	remote:FireClient(player, "toast", { text = text, good = good })
+end
+
+local function push(player)
 	local s = states[player]
 	if not s then return end
-	s.onPick = onPick
-	s.allowed = {}
-	for _, b in buttons do s.allowed[b.id] = true end
-	remote:FireClient(player, "view", { title = title, text = text, buttons = buttons })
-end
-
-local function hud(player, text)
-	remote:FireClient(player, "hud", text)
-end
-
-local function close(player)
-	local s = states[player]
-	if s then s.onPick, s.allowed = nil, {} end
-	remote:FireClient(player, "close")
-end
-
-local function removeNpc(s)
-	if s.npc then s.npc:Destroy() s.npc = nil end
-end
-
-local function spawnClient(player, s)
-	local ok, npc = pcall(function()
-		return Players:CreateHumanoidModelFromDescriptionAsync(Instance.new("HumanoidDescription"), Enum.HumanoidRigType.R15)
-	end)
-	if not ok then warn("NPC не создан: " .. tostring(npc)) return end
-	if states[player] ~= s then npc:Destroy() return end
-
-	npc.Name = "Client_" .. player.UserId
-	npc.Humanoid.DisplayName = s.client.name
-	npc:PivotTo(map.ClientSpot.CFrame + Vector3.new(0, 3, 0))
-	npc.Parent = workspace
-	npc.HumanoidRootPart:SetNetworkOwner(nil)
-
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "Talk"
-	prompt.ActionText = "Поговорить"
-	prompt.ObjectText = s.client.name
-	prompt.RequiresLineOfSight = false
-	prompt:SetAttribute("Owner", player.UserId)
-	prompt.Parent = npc.HumanoidRootPart
-	s.npc = npc
-	return prompt
-end
-
-local newDeal
-
--- ===== Разбор =====
-local function review(player, offered)
-	local s = states[player]
-	s.stage = "review"
-	removeNpc(s)
-
-	local mismatch = s.client.cat and not s.petsAllowed
-	local lines = {}
-	local stars, commission, reputation = 0, 0, 0
-
-	if not offered then
-		if mismatch and s.asked.pets then
-			stars, reputation = 3, 10
-			table.insert(lines, "Верное решение: у клиента кот, а хозяин против животных. Комиссии нет, но клиент вернётся к вам.")
-		elseif mismatch then
-			stars, reputation = 1, 0
-			table.insert(lines, "Квартира и правда не подходила, но вы этого не знали: про животных вы не спросили.")
-		else
-			stars, reputation = 0, -5
-			table.insert(lines, "Квартира подходила клиенту. Вы отказались зря и потеряли сделку.")
-		end
-	elseif mismatch then
-		reputation = -20
-		table.insert(lines, "Через неделю хозяин увидел кота и выселил жильцов. Клиент требует деньги назад.")
-		table.insert(lines, s.asked.pets and "Вы знали про кота и всё равно предложили квартиру." or "Вы не спросили про животных.")
-	else
-		commission = Content.Flat.rent / 2
-		stars, reputation = 3, 10
-		table.insert(lines, "Клиент заселился. Комиссия: " .. commission .. " монет.")
+	local flatList = {}
+	for _, f in Content.Flats do
+		table.insert(flatList, { id = f.id, name = f.name, price = f.price, rooms = f.rooms, pets = f.pets })
 	end
-
-	-- последствия дефектов наступают только если клиент всё-таки заселился
-	if offered and not mismatch then
-		for id, spot in Content.Spots do
-			if s.defects[id] then
-				if s.told[id] then
-					table.insert(lines, "Честно: " .. spot.label .. " — клиент заранее знал и договорился о ремонте.")
-				else
-					local why = s.found[id] and "вы промолчали" or "вы это пропустили"
-					table.insert(lines, "Претензия: " .. spot.bad .. " (" .. why .. ")")
-					stars -= 1
-					reputation -= spot.danger and 15 or 7
-					commission = math.max(0, commission - (spot.danger and 8000 or 3000))
-				end
-			end
-		end
+	local shop = {}
+	for _, item in Content.Shop do
+		table.insert(shop, { id = item.id, name = item.name, text = item.text, price = item.price, owned = s.owned[item.id] == true })
 	end
-
-	local missedTip
-	for id, spot in Content.Spots do
-		if s.defects[id] and not s.found[id] then missedTip = spot.tip break end
+	local meetings = {}
+	for _, m in s.meetings do
+		table.insert(meetings, { id = m.id, name = m.request.name, flat = m.flat.id, flatName = m.flat.name,
+			at = m.at, here = m.npc ~= nil, problem = m.problem })
 	end
-	table.insert(lines, "Совет: " .. (missedTip or "перед съёмом всегда спрашивайте хозяина про животных и жильцов и проверяйте всё руками."))
-
-	stars = math.max(0, stars)
-	s.money += commission
-	s.reputation += reputation
-	s.deals += 1
-	hud(player, ("Монеты: %d   Репутация: %d   Сделки: %d"):format(s.money, s.reputation, s.deals))
-
-	show(player, ("Разбор: %s из 3 звёзд"):format(stars), table.concat(lines, "\n\n"),
-		{ { id = "again", label = "Следующий клиент" } },
-		function() close(player) newDeal(player) end)
+	remote:FireClient(player, "state", {
+		money = s.money, deals = s.deals, rating = s.rating,
+		call = s.call and { name = s.call.name, ends = s.call.ends },
+		requests = s.requests, meetings = meetings, flats = flatList, shop = shop, slots = T.slots,
+	})
 end
 
--- ===== Показ =====
-local function decide(player)
-	local s = states[player]
-	show(player, "Ваше решение",
-		"Клиент ждёт: стоит ли снимать эту квартиру?",
-		{
-			{ id = "offer", label = "Предлагаю снять" },
-			{ id = "refuse", label = "Вам она не подходит" },
-			{ id = "back", label = "Ещё посмотреть" },
-		},
-		function(id)
-			if id == "back" then close(player) else review(player, id == "offer") end
-		end)
+local function makeRequest()
+	-- заявка строится от случайной квартиры, чтобы подходящая всегда существовала
+	local f = Content.Flats[rng:NextInteger(1, #Content.Flats)]
+	return {
+		id = newId(),
+		name = Content.Names[rng:NextInteger(1, #Content.Names)],
+		budget = f.price + rng:NextInteger(0, 4) * 1000,
+		rooms = f.rooms,
+		pet = f.pets and rng:NextInteger(1, 2) == 1,
+	}
 end
 
-local function inspect(player, id)
-	local s = states[player]
-	if not s or s.stage ~= "showing" or s.found[id] ~= nil or s.onPick then return end
-	local spot = Content.Spots[id]
-	if s.inspections >= Content.Patience.spots then
-		show(player, "Клиент устал", "«Может, уже решим?»", { { id = "ok", label = "Хорошо" } }, function() decide(player) end)
-		return
-	end
-	s.inspections += 1
-	local bad = s.defects[id] == true
-	s.found[id] = bad
-	hud(player, ("Осмотрено %d из %d. Закончите у клиента."):format(s.inspections, Content.Patience.spots))
-
-	if not bad then
-		show(player, spot.label, spot.ok, { { id = "ok", label = "Дальше" } }, function() close(player) end)
-		return
-	end
-	show(player, spot.label, spot.bad .. "\n\nКлиент этого пока не заметил.",
-		{ { id = "tell", label = "Сказать клиенту" }, { id = "hide", label = "Промолчать" } },
-		function(choice)
-			if choice == "tell" then
-				s.told[id] = true
-				show(player, s.client.name, "«Спасибо, что предупредили. Пусть хозяин это исправит».",
-					{ { id = "ok", label = "Дальше" } }, function() close(player) end)
-			else
-				close(player)
-			end
-		end)
+local function removeMeeting(s, m)
+	if m.npc then m.npc:Destroy() end
+	local i = table.find(s.meetings, m)
+	if i then table.remove(s.meetings, i) end
 end
 
-local function startShowing(player)
-	local s = states[player]
-	s.stage = "showing"
-	close(player)
-	local prompt = s.npc and s.npc.HumanoidRootPart:FindFirstChild("Talk")
-	if prompt then prompt.ActionText = "Обсудить решение" end
-	hud(player, "Ведите клиента в квартиру (синий дом) и осматривайте вещи.")
+local function rate(s, stars)
+	s.ratingSum += stars
+	s.ratingCount += 1
+	s.rating = math.floor(s.ratingSum / s.ratingCount * 10 + 0.5) / 10
+end
 
-	local npc = s.npc
+local function spawnClient(player, s, m)
+	m.spawning = true
 	task.spawn(function()
-		while states[player] == s and s.npc == npc and npc.Parent do
-			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-			if root then
-				local gap = (root.Position - npc.HumanoidRootPart.Position).Magnitude
-				if gap > 60 then
-					npc:PivotTo(root.CFrame * CFrame.new(0, 0, 5))
-				elseif gap > 7 then
-					npc.Humanoid:MoveTo(root.Position - (root.Position - npc.HumanoidRootPart.Position).Unit * 5)
-				end
-			end
-			task.wait(0.25)
-		end
+		local ok, npc = pcall(function()
+			-- без цветов описание даёт полностью чёрную фигуру
+			local look = Instance.new("HumanoidDescription")
+			local skin, shirt = Color3.fromRGB(234, 184, 146), Color3.fromHSV(rng:NextNumber(), 0.6, 0.85)
+			look.HeadColor, look.LeftArmColor, look.RightArmColor = skin, skin, skin
+			look.TorsoColor, look.LeftLegColor, look.RightLegColor = shirt, Color3.fromRGB(50, 60, 90), Color3.fromRGB(50, 60, 90)
+			return Players:CreateHumanoidModelFromDescriptionAsync(look, Enum.HumanoidRigType.R15)
+		end)
+		if not ok then warn("NPC не создан: " .. tostring(npc)) m.spawning = false return end
+		if states[player] ~= s or not table.find(s.meetings, m) then npc:Destroy() return end
+		npc.Name = "Client_" .. m.id
+		npc.Humanoid.DisplayName = m.request.name
+		npc.Humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
+		npc:PivotTo(CFrame.new(m.flat.door + Vector3.new(4, 3, 0)))
+		npc.HumanoidRootPart.Anchored = true
+		npc.Parent = workspace
+		m.npc = npc
+		push(player)
 	end)
 end
 
--- ===== Встреча =====
-local function meeting(player)
-	local s = states[player]
-	local left = Content.Patience.questions - s.questions
-	local buttons = {}
-	if left > 0 then
-		for _, q in Content.Questions do
-			if not s.asked[q.id] then table.insert(buttons, { id = q.id, label = q.label }) end
-		end
-	end
-	table.insert(buttons, { id = "go", label = "Поехали смотреть" })
-
-	local card = ("%s — %d в месяц. В объявлении хозяина мелким шрифтом: «%s»."):format(
-		Content.Flat.title, Content.Flat.rent, s.petsAllowed and "можно с животными" or "без животных")
-	local text = card .. "\n\n«" .. (s.lastAnswer or s.client.intro) .. "»\n\nВопросов осталось: " .. left
-
-	show(player, s.client.name, text, buttons, function(id)
-		if id == "go" then startShowing(player) return end
-		s.asked[id] = true
-		s.questions += 1
-		s.lastAnswer = s.client.answers[id]
-		meeting(player)
-	end)
+-- Что не понравилось клиенту; nil — всё подходит
+local function mismatch(request, flat)
+	if flat.price > request.budget then return "💸 дороже бюджета" end
+	if flat.rooms ~= request.rooms then return "🚪 нужно комнат: " .. request.rooms end
+	if request.pet and not flat.pets then return "🐱 нельзя с котом" end
+	return nil
 end
 
-function newDeal(player)
-	local s = states[player]
-	if not s then return end
-	removeNpc(s)
-	s.stage = "call"
-	s.client = Content.Clients[(s.deals % #Content.Clients) + 1]
-	s.petsAllowed = rng:NextInteger(1, 2) == 1
-	s.asked, s.found, s.told, s.defects = {}, {}, {}, {}
-	s.questions, s.inspections, s.lastAnswer = 0, 0, nil
-
-	local ids = {}
-	for id in Content.Spots do table.insert(ids, id) end
-	table.sort(ids)
-	for _ = 1, rng:NextInteger(2, 3) do
-		s.defects[table.remove(ids, rng:NextInteger(1, #ids))] = true
-	end
-
-	spawnClient(player, s)
-	if states[player] ~= s then return end
-	hud(player, "Новая заявка: " .. s.client.name .. " ждёт у офиса (жёлтый круг).")
-end
-
-remote.OnServerEvent:Connect(function(player, action, id)
-	local s = states[player]
-	if action == "ready" then
-		if s and not s.started then
-			s.started = true
-			newDeal(player)
+local function finish(player, s, m)
+	local why = mismatch(m.request, m.flat)
+	if why then
+		rate(s, 2)
+		toast(player, "😕 " .. m.request.name .. ": " .. why, false)
+	else
+		local pay = m.flat.price / 2
+		local stars = 5
+		local notes = {}
+		if now() <= m.at then
+			pay *= 1.2
+			table.insert(notes, "⏱ вовремя +20%")
+		else
+			stars -= 1
 		end
-	elseif action == "pick" and s and s.onPick and type(id) == "string" and s.allowed[id] then
-		local pick = s.onPick
-		s.onPick, s.allowed = nil, {}
-		pick(id)
+		if m.problem then
+			pay *= 0.7
+			stars -= 2
+			table.insert(notes, m.problem .. " −30%")
+		end
+		pay = math.floor(pay)
+		s.money += pay
+		s.deals += 1
+		rate(s, stars)
+		toast(player, ("🎉 Сдано! +%d  %s"):format(pay, table.concat(notes, "  ")), true)
 	end
-end)
+	removeMeeting(s, m)
+	push(player)
+end
 
 local function onPrompt(prompt, player)
 	local s = states[player]
-	if not s or s.onPick then return end
-	local spot = prompt:GetAttribute("Spot")
-	if spot then
-		inspect(player, spot)
-	elseif prompt:GetAttribute("Owner") == player.UserId then
-		if s.stage == "call" then
-			s.stage = "meeting"
-			meeting(player)
-		elseif s.stage == "meeting" then
-			meeting(player)
-		elseif s.stage == "showing" then
-			decide(player)
+	local flatId = prompt:GetAttribute("Flat")
+	if not s or not flatId then return end
+	for _, m in s.meetings do
+		if m.flat.id == flatId then
+			if m.problem then
+				m.problem = nil
+				toast(player, "🔧 Исправлено!", true)
+				push(player)
+			elseif m.npc then
+				finish(player, s, m)
+			else
+				toast(player, "Клиент ещё не подошёл", false)
+			end
+			return
 		end
 	end
 end
 game:GetService("ProximityPromptService").PromptTriggered:Connect(onPrompt)
 
+local function applySpeed(player)
+	local s = states[player]
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if s and humanoid then
+		humanoid.WalkSpeed = s.owned.scooter and 34 or s.owned.shoes and 26 or 20
+	end
+end
+
+local actions = {}
+
+function actions.answer(player, s, accept)
+	if not s.call then return end
+	if accept == true then
+		if #s.requests >= Content.MaxRequests then
+			toast(player, "Сначала разберите заявки", false)
+			return
+		end
+		local request = makeRequest()
+		request.name, request.expires = s.call.name, now() + T.requestLives
+		table.insert(s.requests, request)
+		toast(player, "📝 Новая заявка в компьютере", true)
+	end
+	s.call = nil
+end
+
+function actions.book(player, s, requestId, flatId, delay)
+	local flat = type(flatId) == "string" and flats[flatId]
+	if not flat or not table.find(T.slots, delay) then return end
+	local index
+	for i, r in s.requests do
+		if r.id == requestId then index = i end
+	end
+	if not index then return end
+	local at = now() + delay
+	for _, m in s.meetings do
+		if m.flat == flat then toast(player, "Здесь уже назначен показ", false) return end
+		if math.abs(m.at - at) < T.gap then toast(player, "На это время уже есть показ", false) return end
+	end
+	local request = table.remove(s.requests, index)
+	table.insert(s.meetings, {
+		id = newId(), request = request, flat = flat, at = at,
+		problem = rng:NextNumber() < Content.ProblemChance and Content.Problems[rng:NextInteger(1, #Content.Problems)] or nil,
+	})
+	toast(player, "📅 Показ назначен: " .. flat.name, true)
+end
+
+function actions.buy(player, s, id)
+	for _, item in Content.Shop do
+		if item.id == id and not s.owned[id] then
+			if s.money < item.price then toast(player, "Пока не хватает денег", false) return end
+			s.money -= item.price
+			s.owned[id] = true
+			applySpeed(player)
+			toast(player, item.name .. " — куплено!", true)
+		end
+	end
+end
+
+remote.OnServerEvent:Connect(function(player, action, ...)
+	local s = states[player]
+	if not s then return end
+	if action == "ready" then
+		s.ready = true
+		push(player)
+	elseif type(action) == "string" and actions[action] then
+		actions[action](player, s, ...)
+		push(player)
+	end
+end)
+
+local function tick(player, s)
+	if not s.ready then return end
+	local t, changed = now(), false
+
+	if s.call and t > s.call.ends then
+		s.call, changed = nil, true
+		toast(player, "📵 Пропущенный звонок", false)
+	end
+	if not s.call and t >= s.nextCall then
+		if #s.requests < Content.MaxRequests then
+			s.call = { name = Content.Names[rng:NextInteger(1, #Content.Names)], ends = t + T.callRings }
+			changed = true
+		end
+		local wait = rng:NextInteger(T.callEvery[1], T.callEvery[2])
+		s.nextCall = t + (s.owned.ads and wait * 0.6 or wait)
+	end
+	for i = #s.requests, 1, -1 do
+		if t > s.requests[i].expires then
+			toast(player, s.requests[i].name .. " ушёл к другому агенту", false)
+			table.remove(s.requests, i)
+			changed = true
+		end
+	end
+	for i = #s.meetings, 1, -1 do
+		local m = s.meetings[i]
+		if t > m.at + T.late then
+			rate(s, 1)
+			toast(player, "⌛ " .. m.request.name .. " не дождался вас", false)
+			removeMeeting(s, m)
+			changed = true
+		elseif not m.npc and not m.spawning and t >= m.at - T.comeEarly then
+			spawnClient(player, s, m)
+		end
+	end
+	if changed then push(player) end
+end
+
+task.spawn(function()
+	while true do
+		for player, s in states do tick(player, s) end
+		task.wait(0.5)
+	end
+end)
+
 local function add(player)
-	states[player] = { money = 0, reputation = 0, deals = 0, allowed = {} }
+	if states[player] then return end
+	states[player] = {
+		money = 0, deals = 0, rating = 5, ratingSum = 0, ratingCount = 0,
+		requests = {}, meetings = {}, owned = {}, nextCall = now() + T.firstCall,
+	}
+	player.CharacterAdded:Connect(function(character)
+		character:WaitForChild("Humanoid")
+		applySpeed(player)
+	end)
+	applySpeed(player)
 end
 Players.PlayerAdded:Connect(add)
-for _, p in Players:GetPlayers() do if not states[p] then add(p) end end
+for _, p in Players:GetPlayers() do add(p) end
 Players.PlayerRemoving:Connect(function(player)
 	local s = states[player]
-	if s then removeNpc(s) end
+	if s then
+		for _, m in s.meetings do
+			if m.npc then m.npc:Destroy() end
+		end
+	end
 	states[player] = nil
 end)

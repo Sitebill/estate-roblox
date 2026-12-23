@@ -19,7 +19,7 @@ def call(code):
     return ["execute_luau", {"studio_id": studio, "datamodel_type": "Edit", "code": code}]
 
 
-calls = [call((root / "tools/build_map.lua").read_text(encoding="utf-8"))]
+calls = []
 for file, parent, name, cls in SCRIPTS:
     source = (root / file).read_text(encoding="utf-8")
     assert "]==]" not in source
@@ -33,6 +33,8 @@ s.Source = [==[
 {source}]==]
 return "{name}: " .. #s.Source
 """))
+
+calls.append(call((root / "tools/build_map.lua").read_text(encoding="utf-8")))  # после Content
 
 with tempfile.TemporaryDirectory() as tmp:
     path = pathlib.Path(tmp) / "calls.json"
