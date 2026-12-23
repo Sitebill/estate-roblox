@@ -140,7 +140,8 @@ function World.arrive(info, onArrived)
 	local function alive() return not actor.gone end
 	local function mark(model)
 		model:SetAttribute("ClientOwner", info.owner)
-		model:SetAttribute("ClientName", "⭐ " .. info.name)
+		model:SetAttribute("ClientName", info.name)
+		model:SetAttribute("ClientIcon", "⭐")
 	end
 
 	function actor.destroy()
@@ -214,7 +215,8 @@ function World.visit(name, owner, onArrived)
 		local npc = createNpc(Color3.fromHSV(rng:NextNumber(), 0.75, 0.9), start, 18)
 		if not npc then return end
 		npc:SetAttribute("ClientOwner", owner)
-		npc:SetAttribute("ClientName", "⭐ " .. name)
+		npc:SetAttribute("ClientName", name)
+		npc:SetAttribute("ClientIcon", "⭐")
 		if walkTo(npc, OFFICE_DOOR, function() return true end) then onArrived() end
 		npc:Destroy()
 	end)
@@ -233,6 +235,7 @@ function World.employee(slot, name, owner)
 		if actor.gone then npc:Destroy() return end
 		npc:SetAttribute("ClientOwner", owner)
 		npc:SetAttribute("ClientName", name)
+		npc:SetAttribute("ClientIcon", "💼")
 	end)
 
 	function actor.destroy()

@@ -18,6 +18,12 @@ local function part(name, size, pos, color, props)
 	return p
 end
 
+-- русский текст в карте — запасной: на экране клиент подставляет перевод по ключу
+local function localized(object, key, objectKey)
+	object:SetAttribute("L", key)
+	if objectKey then object:SetAttribute("LO", objectKey) end
+end
+
 local function board(target, name, text, offset, size, distance)
 	local bg = Instance.new("BillboardGui")
 	bg.Name, bg.Size, bg.StudsOffsetWorldSpace, bg.MaxDistance = name, size, offset, distance
@@ -27,6 +33,7 @@ local function board(target, name, text, offset, size, distance)
 	t.Size, t.BackgroundTransparency, t.BackgroundColor3 = UDim2.fromScale(1, 1), 0.25, Color3.fromRGB(20, 24, 32)
 	t.TextColor3, t.TextScaled, t.Font = Color3.new(1, 1, 1), true, Enum.Font.BuilderSansBold
 	t.Parent, bg.Parent = bg, target
+	bg.AutoLocalize = false
 	return bg
 end
 
@@ -128,6 +135,7 @@ officePrompt.ActionText, officePrompt.ObjectText, officePrompt.HoldDuration = "�
 officePrompt.RequiresLineOfSight, officePrompt.MaxActivationDistance = false, 9
 officePrompt:SetAttribute("Office", true)
 officePrompt.Parent = officeDoor
+localized(officePrompt, "map.rentOffice", "map.office")
 
 -- офис агентства
 for _, x in { -6.5, 6.5 } do window(map, Vector3.new(x, 5.5, -25), 4.5, 4) end
@@ -135,11 +143,11 @@ decor(map, "OfficeTrim", Vector3.new(21, 1.4, 11), Vector3.new(0, 12.4, -30), rg
 decor(map, "OfficeCanopy", Vector3.new(9, 0.5, 3), Vector3.new(0, 9, -23.5), rgb(50, 95, 190))
 
 -- магазины
-local function shop(name, x, color)
+local function shop(name, key, x, color)
 	local b = part("Shop_" .. x, Vector3.new(20, 11, 14), Vector3.new(x, 5.5, 38), color)
 	part("ShopDoor_" .. x, Vector3.new(5, 7, 0.4), Vector3.new(x, 3.5, 30.9), Color3.fromRGB(170, 220, 245))
 	part("ShopAwning_" .. x, Vector3.new(20, 0.6, 3), Vector3.new(x, 8.5, 29.6), Color3.fromRGB(240, 240, 240), { CanCollide = false })
-	board(b, "Sign", name, Vector3.new(0, 8, 0), UDim2.fromOffset(150, 32), 120)
+	localized(board(b, "Sign", name, Vector3.new(0, 8, 0), UDim2.fromOffset(150, 32), 120).Label, key)
 	for _, dx in { -6.5, 6.5 } do window(map, Vector3.new(x + dx, 4, 31), 5, 4.5) end
 	for i = -4, 4 do
 		decor(map, "Stripe", Vector3.new(1.1, 0.65, 3.05), Vector3.new(x + i * 2.2, 8.5, 29.6), color)
@@ -147,8 +155,8 @@ local function shop(name, x, color)
 	decor(map, "Parapet", Vector3.new(21, 1, 15), Vector3.new(x, 11.4, 38), WHITE)
 	bush(Vector3.new(x - 10.5, 0, 29.5))
 end
-shop("🛒 Продукты", 0, Color3.fromRGB(235, 120, 90))
-shop("☕ Кафе", 26, Color3.fromRGB(150, 110, 80))
+shop("🛒 Продукты", "map.grocery", 0, Color3.fromRGB(235, 120, 90))
+shop("☕ Кафе", "map.cafe", 26, Color3.fromRGB(150, 110, 80))
 
 -- тротуары и остановка
 for _, z in { -11, 11 } do
@@ -158,7 +166,7 @@ local stop = part("BusStop", Vector3.new(10, 0.5, 4), Vector3.new(30, 8, -15), C
 for _, x in { 25.5, 34.5 } do
 	part("Pole_" .. x, Vector3.new(0.5, 8, 0.5), Vector3.new(x, 4, -16), Color3.fromRGB(80, 80, 90))
 end
-board(stop, "Sign", "🚌 Остановка", Vector3.new(0, 3, 0), UDim2.fromOffset(150, 32), 120)
+localized(board(stop, "Sign", "🚌 Остановка", Vector3.new(0, 3, 0), UDim2.fromOffset(150, 32), 120).Label, "map.busStop")
 
 -- МФЦ: здесь оформляют продажи
 local mfc = Content.MfcDoor
@@ -170,6 +178,7 @@ mfcPrompt.ActionText, mfcPrompt.ObjectText, mfcPrompt.HoldDuration = "Оформ
 mfcPrompt.RequiresLineOfSight, mfcPrompt.MaxActivationDistance, mfcPrompt.Enabled = false, 10, false
 mfcPrompt:SetAttribute("Mfc", true)
 mfcPrompt.Parent = mfcDoor
+localized(mfcPrompt, "map.register", "map.mfcName")
 
 -- колонны и ступени МФЦ
 for _, dx in { -8, -4.5, 4.5, 8 } do
@@ -186,11 +195,12 @@ for i, pos in Content.Booths do
 	part("BoothGlass_" .. i, Vector3.new(2.8, 5, 0.2), pos + Vector3.new(0, 4.8, side * 1.55), Color3.fromRGB(180, 225, 250), { CanCollide = false })
 	decor(map, "PhoneRoof_" .. i, Vector3.new(4.8, 0.7, 3.8), pos + Vector3.new(0, 9.3, 0), rgb(170, 35, 40))
 	decor(map, "PhoneStripe_" .. i, Vector3.new(4.1, 0.9, 3.1), pos + Vector3.new(0, 8.1, 0), WHITE)
-	board(booth, "Sign", "📞 База", Vector3.new(0, 7, 0), UDim2.fromOffset(110, 30), 220)
+	localized(board(booth, "Sign", "📞 База", Vector3.new(0, 7, 0), UDim2.fromOffset(110, 30), 220).Label, "map.base")
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText, prompt.ObjectText, prompt.HoldDuration = "Позвонить по базе", "Будка", 0
 	prompt.RequiresLineOfSight, prompt.MaxActivationDistance = false, 9
 	prompt:SetAttribute("Booth", true)
+	localized(prompt, "map.call", "map.booth")
 	prompt.Parent = booth
 	local click = Instance.new("ClickDetector")
 	click.MaxActivationDistance = 16
@@ -207,6 +217,7 @@ for i, pos in Content.Poles do
 	prompt.ActionText, prompt.ObjectText, prompt.HoldDuration = "Наклеить объявление", "Столб", 1.2
 	prompt.RequiresLineOfSight, prompt.MaxActivationDistance = false, 8
 	prompt:SetAttribute("Pole", i)
+	localized(prompt, "map.paste", "map.pole")
 	prompt.Parent = pole
 end
 
@@ -254,12 +265,13 @@ for index, f in Content.Flats do
 	end
 
 	local door = part("Door_" .. f.id, Vector3.new(5, 8, 0.6), f.door + Vector3.new(0, 4, side * 0.8), Color3.fromRGB(100, 65, 40))
-	board(door, "Sign", f.name, Vector3.new(0, 6, -side * 3), UDim2.fromOffset(150, 30), 90)
+	localized(board(door, "Sign", f.name, Vector3.new(0, 6, -side * 3), UDim2.fromOffset(150, 30), 90).Label, "flat." .. f.id)
 	board(door, "Marker", "", Vector3.new(0, 16, 0), UDim2.fromOffset(170, 44), 260).Enabled = false
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText, prompt.ObjectText, prompt.HoldDuration = "Показать квартиру", f.name, 1
 	prompt.RequiresLineOfSight, prompt.MaxActivationDistance, prompt.Enabled = false, 10, false
 	prompt:SetAttribute("Flat", f.id)
+	localized(prompt, "ui.show", "flat." .. f.id)
 	prompt.Parent = door
 end
 

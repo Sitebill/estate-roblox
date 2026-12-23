@@ -31,14 +31,14 @@ Content.Flats = {
 }
 
 Content.Names = { "Алина", "Игорь", "Марина", "Сергей", "Тимур", "Ольга", "Денис", "Вика", "Руслан", "Катя" }
-Content.Problems = { "💧 течёт кран", "💡 нет света", "🗑 мусор у двери" }
+Content.Problems = { "tap", "light", "trash" } -- тексты в src/shared/Lang.lua
 
 -- навык общения с клиентами
 Content.Levels = {
-	{ xp = 0, name = "Новичок", unlock = "дешёвые квартиры" },
-	{ xp = 180, name = "Агент", unlock = "средние квартиры, продажи и офис" },
-	{ xp = 600, name = "Эксперт", unlock = "дорогие квартиры и 2 сотрудника" },
-	{ xp = 1400, name = "Директор", unlock = "третий сотрудник" },
+	{ xp = 0 },
+	{ xp = 180 },
+	{ xp = 600 },
+	{ xp = 1400 },
 }
 Content.XP = { sign = 10, deal = 30, sale = 60, fail = 5 }
 
@@ -52,9 +52,9 @@ end
 
 -- Реклама: сила гаснет равномерно от peak до нуля за duration секунд. Нет силы — нет звонков.
 Content.Ads = {
-	flyer = { name = "📌 Листовки", peak = 0.2, duration = 90 }, -- бесплатно, но столб надо обежать
-	internet = { name = "🌐 Интернет", text = "на полторы минуты", price = 10000, peak = 1.6, duration = 90, level = 1 },
-	billboard = { name = "🪧 Щит", text = "на три минуты, мощный", price = 40000, peak = 2.4, duration = 180, level = 2 },
+	flyer = { peak = 0.2, duration = 90 }, -- бесплатно, но столб надо обежать
+	internet = { price = 10000, peak = 1.6, duration = 90, level = 1 },
+	billboard = { price = 40000, peak = 2.4, duration = 180, level = 2 },
 }
 Content.AdMax = 2.5
 Content.CallCharge = { 16, 24 } -- звонок, когда набралось столько «сила × секунды»
@@ -114,8 +114,8 @@ Content.Time = {
 Content.MaxRequests = 3
 
 Content.Shop = {
-	{ id = "shoes", name = "👟 Кроссовки", text = "Бегать быстрее", price = 30000 },
-	{ id = "scooter", name = "🛴 Самокат", text = "Ещё быстрее", price = 150000 },
+	{ id = "shoes", price = 30000 },
+	{ id = "scooter", price = 150000 },
 }
 
 return Content

@@ -31,6 +31,7 @@ python -I tools/sync.py <studio_id>
 
 | Файл | Куда | Тип |
 |---|---|---|
+| `src/shared/Lang.lua` | ReplicatedStorage → `Lang` | ModuleScript |
 | `src/server/Content.lua` | ServerScriptService → папка `Estate` → `Content` | ModuleScript |
 | `src/server/Progress.lua` | там же, `Progress` | ModuleScript |
 | `src/server/World.lua` | там же, `World` | ModuleScript |
@@ -43,6 +44,7 @@ python -I tools/sync.py <studio_id>
 
 - `docs/DESIGN.md` — правила игры, экономика, что не проверено.
 - `src/server/Content.lua` — все числа баланса.
+- `src/shared/Lang.lua` — все тексты на русском и английском.
 - `tools/simulate.py` — прогон экономики.
 
 История коммитов восстановлена по записи сессии разработки, поэтому время коммитов — это время выкладки.

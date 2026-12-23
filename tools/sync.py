@@ -9,6 +9,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 rbxmcp = root / "tools" / "rbxmcp.py"
 studio = sys.argv[1]
 SCRIPTS = [  # файл, родитель (выражение Luau), имя, класс
+    ("src/shared/Lang.lua", "game.ReplicatedStorage", "Lang", "ModuleScript"),
     ("src/server/Content.lua", "estate", "Content", "ModuleScript"),
     ("src/server/Progress.lua", "estate", "Progress", "ModuleScript"),
     ("src/server/World.lua", "estate", "World", "ModuleScript"),
